@@ -493,10 +493,6 @@ export default {
         }
         const reset = phase === "manual-reset-rebuild";
         const priorCacheRows = cacheRows();
-        if (reset) {
-          await stop(child);
-          child = undefined;
-        }
         counters = {};
         const priorCalls = calls;
         const priorDiscoveryCalls = discoveryCalls;

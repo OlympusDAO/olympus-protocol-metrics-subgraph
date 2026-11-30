@@ -25,12 +25,6 @@ allowBuilds:
   # `strictDepBuilds: true` rejects the install with ERR_PNPM_IGNORED_BUILDS.
   # Pinned to the patched 0.28.1 (see esbuild override below + GHSA fixes).
   "esbuild@0.28.1": true
-peerDependencyRules:
-  allowedVersions:
-    # @fuel-ts/utils exposes Vitest-only test helpers and pins its peer exactly
-    # to 3.0.9. Envio uses its runtime helpers, which are covered by this
-    # repository's Vitest 4 suite, so permit only our tested major here.
-    "@fuel-ts/utils@0.103.0>vitest": "4"
 # All CVE overrides are range-scoped — `pkg@<fixed: fixed` only patches
 # resolutions that fall in the vulnerable range, leaving newer versions
 # alone. Unscoped overrides (e.g. `"pkg": "^X"`) are a footgun: they force
@@ -39,25 +33,8 @@ peerDependencyRules:
 # v18 parser that no longer exports `Parser.looksLikeNumber`. Mirrors the
 # pattern used in OlympusDAO/protocol-visualizer#35.
 overrides:
-  # Scope @fuel-ts overrides to the envio subtree only. Envio pins
-  # @fuel-ts/* to 0.96.1, which declares engines.node:
-  # ^18.20.3 || ^20.0.0 || ^22.0.0 — explicitly rejects Node 24. Envio's
-  # hosted indexer container runs Node 24 and refuses to install when
-  # engines.node is violated. 0.103.0 (the visualizer-aligned baseline)
-  # accepts Node 24 and pulls bn.js@5.2.3+ (closes GHSA-378v-28hj-76wf).
-  # We don't index Fuel chains, so the only path through @fuel-ts is via
-  # hyperfuel-client init for Fuel data sources — none configured.
-  "envio>@fuel-ts/crypto@<0.103.0": "0.103.0"
-  "envio>@fuel-ts/errors@<0.103.0": "0.103.0"
-  "envio>@fuel-ts/hasher@<0.103.0": "0.103.0"
-  "envio>@fuel-ts/math@<0.103.0": "0.103.0"
-  "envio>@fuel-ts/utils@<0.103.0": "0.103.0"
-  # envio 3.6.1 pins react 19.2.5 while its @rescript/react dependency pulls
-  # react-dom 19.2.6, whose peer starts at React 19.2.6. Align that subtree.
-  "envio>react@19.2.5": "19.2.6"
   # bn.js GHSA-378v-28hj-76wf (moderate, maskn(0) DoS) — fixed in 4.12.3
-  # and 5.2.3. Pulled transitively via @fuel-ts/math; the fuel-ts bump
-  # above brings it along, this is belt-and-suspenders if pnpm dedupes.
+  # and 5.2.3.
   "bn.js@<4.12.3": "4.12.3"
   "bn.js@>=5.0.0 <5.2.3": "5.2.3"
   # Master's pnpm hardening, converted from unscoped pins.
@@ -104,7 +81,6 @@ overrides:
   "path-to-regexp@<0.1.13": "0.1.13"
   "qs@>=6.0.0 <6.16.1": "6.16.1"
   "fflate@<0.8.3": "0.8.3"
-  "vitest@>=4.0.0 <4.1.12": "4.1.12"
   "send@<0.19.0": "0.19.0"
   "serve-static@<1.16.0": "1.16.0"
   # postcss GHSA-r28c-9q8g-f849 (high, arbitrary source-map disclosure),
@@ -112,8 +88,7 @@ overrides:
   # 8.5.23. Use the newest patched release past the 7-day cutoff.
   "postcss@<8.5.23": "8.5.23"
   # source-map-js event-loop DoS through indexed source-map section offsets,
-  # fixed in 1.2.2. Pulled through postcss by vite/vitest, including Envio's
-  # @fuel-ts utility subtree.
+  # fixed in 1.2.2. Pulled through postcss by vite/vitest.
   "source-map-js@<1.2.2": "1.2.2"
   # nanoid GHSA-2v37-7h3g-55p8 (high, zero-size custom generator loop),
   # fixed in 3.3.18. Scope this to the vulnerable 3.x range.

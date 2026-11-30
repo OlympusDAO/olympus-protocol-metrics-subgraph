@@ -115,8 +115,6 @@ jobs:
         if: steps.eligibility.outputs.relevant == 'true'
         timeout-minutes: 35
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
-        env:
-          MERGE_COMMIT_SHA: ${{ github.sha }}
         with:
           script: |
             await require("./scripts/railway-release.cjs").waitForExternalChecks({ github, context, core });
@@ -134,8 +132,6 @@ jobs:
       - name: Verify production plan target
         if: steps.eligibility.outputs.relevant == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
-        env:
-          PLAN_PATH: ${{ runner.temp }}/railway-plan.json
         with:
           script: |
             await require("./scripts/railway-release.cjs").verify({ github, context });

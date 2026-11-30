@@ -215,7 +215,6 @@ export default defineRailway((ctx) => {
       "/apps/indexer/schema.graphql",
       "/apps/indexer/tsconfig.json",
       "/apps/indexer/envio-env.d.ts",
-      "/apps/indexer/.env.sample",
       ...sharedWatch,
     ]),
     deploy: {

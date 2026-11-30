@@ -5,12 +5,6 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  envio>@fuel-ts/crypto@<0.103.0: 0.103.0
-  envio>@fuel-ts/errors@<0.103.0: 0.103.0
-  envio>@fuel-ts/hasher@<0.103.0: 0.103.0
-  envio>@fuel-ts/math@<0.103.0: 0.103.0
-  envio>@fuel-ts/utils@<0.103.0: 0.103.0
-  envio>react@19.2.5: 19.2.6
   bn.js@<4.12.3: 4.12.3
   bn.js@>=5.0.0 <5.2.3: 5.2.3
   "@pnpm/npm-conf@<3.0.2": 3.0.2
@@ -50,7 +44,6 @@ overrides:
   path-to-regexp@<0.1.13: 0.1.13
   qs@>=6.0.0 <6.16.1: 6.16.1
   fflate@<0.8.3: 0.8.3
-  vitest@>=4.0.0 <4.1.12: 4.1.12
   send@<0.19.0: 0.19.0
   serve-static@<1.16.0: 1.16.0
   postcss@<8.5.23: 8.5.23

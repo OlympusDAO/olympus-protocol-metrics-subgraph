@@ -23,7 +23,7 @@ module.exports = {
         const { data } = await github.rest.actions.listWorkflowRuns({
           ...context.repo,
           workflow_id: workflow,
-          head_sha: process.env.MERGE_COMMIT_SHA,
+          head_sha: context.sha,
           event,
           per_page: 1,
         });
@@ -35,7 +35,7 @@ module.exports = {
       if (workflowsPassed) {
         const reportedChecks = await github.paginate(github.rest.checks.listForRef, {
           ...context.repo,
-          ref: process.env.MERGE_COMMIT_SHA,
+          ref: context.sha,
           filter: "latest",
           per_page: 100,
         });
@@ -51,7 +51,7 @@ module.exports = {
         if (failedCheck) throw new Error(`${failedCheck.name}: ${failedCheck.conclusion}`);
         const reportedStatuses = await github.paginate(github.rest.repos.listCommitStatusesForRef, {
           ...context.repo,
-          ref: process.env.MERGE_COMMIT_SHA,
+          ref: context.sha,
           per_page: 100,
         });
         // Newest first. Railway deploys wait for this workflow, so its statuses cannot gate this apply.
@@ -125,7 +125,9 @@ module.exports = {
   async verify({ github, context }) {
     let plan;
     try {
-      plan = JSON.parse(require("node:fs").readFileSync(process.env.PLAN_PATH, "utf8"));
+      plan = JSON.parse(
+        require("node:fs").readFileSync(`${process.env.RUNNER_TEMP}/railway-plan.json`, "utf8"),
+      );
     } catch {
       throw new Error("Native Railway plan could not be read; raw output withheld.");
     }

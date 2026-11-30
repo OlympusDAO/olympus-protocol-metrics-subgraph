@@ -47,7 +47,7 @@ async function runGate(
   let statusReads = 0;
   const script = match[1].replace(/^ {12}/gm, "");
   const sandbox = {
-    process: { env: { MERGE_COMMIT_SHA: "merged-release" } },
+    process: { env: {} },
     context: {
       repo: { owner: "fixture", repo: "fixture" },
       runId: 42,
@@ -188,10 +188,8 @@ test("production release checks out the exact push revision before read-only gat
     "cancel-in-progress": false,
     queue: "max",
   });
-  assert.equal(
-    steps.find((step) => step.name === "Wait for external checks").env.MERGE_COMMIT_SHA,
-    `\${{ github.sha }}`,
-  );
+  assert.equal(steps.find((step) => step.name === "Wait for external checks").env, undefined);
+  assert.equal(steps.find((step) => step.name === "Verify production plan target").env, undefined);
   for (const step of steps) assert.equal(step["continue-on-error"] ?? false, false);
   for (const [name, method, args] of [
     ["Wait for external checks", "waitForExternalChecks", "{ github, context, core }"],
@@ -491,7 +489,7 @@ async function verifyPlan({
   const sandbox = {
     process: {
       env: {
-        PLAN_PATH: "reviewed-plan",
+        RUNNER_TEMP: "/fixture-private",
         RAILWAY_ENVIRONMENT_ID: "production",
       },
     },
@@ -503,7 +501,7 @@ async function verifyPlan({
       if (name === "node:fs")
         return {
           readFileSync(path) {
-            assert.equal(path, "reviewed-plan");
+            assert.equal(path, "/fixture-private/railway-plan.json");
             if (raw !== undefined) return raw;
             return JSON.stringify({
               kind,
