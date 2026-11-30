@@ -185,6 +185,7 @@ export default defineRailway((ctx) => {
     build: build("rpc-cache", [
       "/.dockerignore",
       "/services/rpc-cache/erpc.js",
+      "/services/rpc-cache/healthcheck.go",
       "/services/rpc-cache/private-errors.patch",
       "/services/rpc-cache/pgx-v5.patch",
       "/services/rpc-cache/reject-null-cache.patch",

@@ -48,6 +48,25 @@ describe("artifact runtime contracts", () => {
       }).success,
     ).toBe(false);
   });
+  test("stops at the first invalid row in a shard", () => {
+    const metric = buildDailyMetric({
+      date: "2026-06-01",
+      chainValues: {},
+      chainsIndexed: ALL_CHAIN_IDS,
+      generatedAt: "2026-06-01T12:00:00.000Z",
+    });
+    let laterRowReads = 0;
+    const laterRow = {
+      ...metric,
+      get date() {
+        laterRowReads++;
+        return metric.date;
+      },
+    };
+    const result = dailyMetricsSchema.safeParse([{ ...metric, date: "2026-02-30" }, laterRow]);
+    expect(result.success).toBe(false);
+    expect(laterRowReads).toBe(0);
+  });
   test.each([
     ["METRICS_API_ARTIFACT_MAX_BYTES", "0"],
     ["METRICS_API_ARTIFACT_MAX_BYTES", "-1"],

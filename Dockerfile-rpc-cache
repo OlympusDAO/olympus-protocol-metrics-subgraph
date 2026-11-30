@@ -21,10 +21,13 @@ RUN apk add --no-cache patch \
     && go test ./data ./auth -run 'Test(PgxDataRowRejectsInvalidLength|PostgreSQLPoolChecksConnectivity|IsPostgresConnectionError|ClassifyDbError)$'
 # Railway requires service-specific IDs for cache mounts. Use a portable build.
 RUN go build -ldflags="-w -s -X github.com/erpc/erpc/common.ErpcVersion=0.5.0-pv1 -X github.com/erpc/erpc/common.ErpcCommitSha=204f98cb" -o /erpc-server ./cmd/erpc/main.go
+COPY services/rpc-cache/healthcheck.go /tmp/rpc-healthcheck.go
+RUN go build -trimpath -ldflags="-s -w" -o /healthcheck /tmp/rpc-healthcheck.go
 
 # Same nonroot static runtime pinned by the upstream release Dockerfile.
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:f5b485ea962d9bd1186b2f6b3a061191539b905b82ec395de78cbfae51f20e35
 COPY --from=build /erpc-server /erpc-server
+COPY --from=build /healthcheck /healthcheck
 COPY --from=build /src/LICENSE /licenses/erpc/LICENSE
 COPY --chown=nonroot:nonroot services/rpc-cache/erpc.js /etc/erpc/erpc.js
 USER nonroot

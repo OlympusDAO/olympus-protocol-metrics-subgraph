@@ -19,6 +19,25 @@ function perChain<T extends z.ZodType>(value: T) {
   });
 }
 
+function artifactArray<T extends z.ZodType>(element: T) {
+  return z.transform((input, ctx) => {
+    if (!Array.isArray(input)) {
+      ctx.issues.push({ code: "invalid_type", expected: "array", input });
+      return z.NEVER;
+    }
+    const rows: z.output<T>[] = [];
+    for (const entry of input) {
+      const parsed = element.safeParse(entry);
+      if (!parsed.success) {
+        ctx.issues.push({ code: "custom", message: "Invalid artifact array entry", input: entry });
+        return z.NEVER;
+      }
+      rows.push(parsed.data);
+    }
+    return rows;
+  });
+}
+
 const date = z.iso.date();
 const amount = z.number();
 // Older shards can predate a chain. Preserve the zero-state semantics.
@@ -58,8 +77,8 @@ const ohmSupply = z.object({
   tokenAddress: z.string(),
   type: z.string(),
 }) satisfies z.ZodType<OhmSupply>;
-const treasuryRecords = perChain(z.array(treasuryAsset).default(() => []));
-const supplyRecords = perChain(z.array(ohmSupply).default(() => []));
+const treasuryRecords = perChain(artifactArray(treasuryAsset).default(() => []));
+const supplyRecords = perChain(artifactArray(ohmSupply).default(() => []));
 
 const dailyMetric = z.object({
   date,
@@ -107,13 +126,13 @@ const dailyMetric = z.object({
   treasuryMarketValueRecords: treasuryRecords.optional(),
   treasuryLiquidBackingRecords: treasuryRecords.optional(),
   _meta: z.object({
-    chainsComplete: z.array(z.string()),
-    chainsFailed: z.array(z.string()),
+    chainsComplete: artifactArray(z.string()),
+    chainsFailed: artifactArray(z.string()),
     timestamp: z.string(),
   }),
   crossChainComplete: z.boolean(),
-  chainsIndexed: z.array(z.number().int()),
-  chainsMissing: z.array(z.number().int()),
+  chainsIndexed: artifactArray(z.number().int()),
+  chainsMissing: artifactArray(z.number().int()),
 }) satisfies z.ZodType<DailyMetric>;
 
 export const manifestSchema = z
@@ -151,6 +170,6 @@ export const manifestSchema = z
     "Invalid manifest date bounds",
   ) satisfies z.ZodType<Manifest>;
 
-export const dailyMetricsSchema = z.array(dailyMetric);
-export const treasuryAssetsSchema = z.array(treasuryAsset);
-export const ohmSuppliesSchema = z.array(ohmSupply);
+export const dailyMetricsSchema = artifactArray(dailyMetric);
+export const treasuryAssetsSchema = artifactArray(treasuryAsset);
+export const ohmSuppliesSchema = artifactArray(ohmSupply);

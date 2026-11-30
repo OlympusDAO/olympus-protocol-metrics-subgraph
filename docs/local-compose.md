@@ -155,8 +155,9 @@ needed.
 Compose startup order is declared with `depends_on` health conditions:
 `minio-init` waits for MinIO's readiness endpoint, `metrics-api` waits for
 `minio-init` to finish bucket creation, Hasura waits for Postgres, and the
-indexer waits for Postgres and Hasura to be healthy and for eRPC to start.
-eRPC waits for its own Postgres health check.
+indexer waits for Postgres, Hasura, and eRPC to pass their health checks.
+eRPC waits for its own Postgres health check. Compose rebuilds the eRPC image
+before startup so the health check can use the probe shipped with that image.
 
 ## Local Variables
 

@@ -89,7 +89,9 @@ describe("local Docker Compose stack", () => {
       expect(cache).toContain(`UPSTREAM_RPC_URL_${chain}:`);
     }
 
-    expect(indexer).toContain("rpc-cache:\n        condition: service_started");
+    expect(indexer).toContain("rpc-cache:\n        condition: service_healthy");
+    expect(cache).toContain("pull_policy: build");
+    expect(cache).toContain('test: ["CMD", "/healthcheck"]');
     expect(cache).toContain("rpc-cache-postgres:5432/rpc_cache");
     expect(cache).toContain("rpc-cache-postgres:\n        condition: service_healthy");
     expect(database).toContain("rpc-cache-postgres18-data:/var/lib/postgresql");

@@ -162,6 +162,9 @@ test("eRPC persists finalized calls across process restarts and bypasses volatil
   }, "Cache Postgres did not become ready");
   assert.equal(container("exec", postgres, "psql", "-U", "postgres", "-Atc", "SHOW server_version"), "18.6");
   assert.equal(container("exec", postgres, "psql", "-U", "postgres", "-Atc", "SHOW data_directory"), "/var/lib/postgresql/18/docker");
+  assert.throws(() => container(
+    "run", "--rm", "--pull=never", "--network", "none", "--entrypoint", "/healthcheck", cacheImage,
+  ), { status: 1 });
   container(
     "run", "-d", "--pull=never", "--name", cache, "--network", prefix,
     ...(runtime === "docker" && process.platform === "linux"
@@ -179,7 +182,10 @@ test("eRPC persists finalized calls across process restarts and bypasses volatil
   );
   const base = () => `http://${container("port", cache, "4000/tcp")}`;
   const ready = () => fetch(`${base()}/healthcheck`).then((response) => response.ok);
-  await eventually(ready, "eRPC did not become healthy");
+  await eventually(() => {
+    container("exec", cache, "/healthcheck");
+    return true;
+  }, "eRPC did not become healthy");
   const count = (chain, method, params) => counts.get(requestKey(chain, method, params)) ?? 0;
   await eventually(
     () => [137, 250].every((chain) => count(chain, "eth_getBlockByNumber", ["finalized", false])),
