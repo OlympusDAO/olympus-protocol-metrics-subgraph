@@ -2,6 +2,7 @@ import BigNumber from "bignumber.js";
 import { describe, expect, test } from "vitest";
 
 import { CHAIN_CONFIGS } from "../../src/snapshot/chains";
+import { token } from "../../src/snapshot/math";
 import { createTokenRecord, getContractName } from "../../src/snapshot/records";
 import type { ChainConfig } from "../../src/snapshot/types";
 
@@ -169,5 +170,74 @@ describe("createTokenRecord illiquid wallets", () => {
 
     const empty = beraRecord({ ...BERACHAIN, illiquidWallets: [] }, INFRARED_CUSTODIAN);
     expect(empty).toEqual(absent);
+  });
+});
+
+// `illiquidFromBlock` lets a token turn illiquid from the block its facts
+// changed (a peg broke, an issuer paused) without rewriting earlier history.
+describe("illiquidFromBlock", () => {
+  const ETHEREUM = CHAIN_CONFIGS[1];
+  const TOKEN = "0x1111111111111111111111111111111111111111";
+  const WALLET = "0x9a315bdf513367c0377fb36545857d12e85813ef";
+  const FROM = 16_817_996;
+  const withToken = (illiquidFromBlock?: number): ChainConfig => ({
+    ...ETHEREUM,
+    tokens: [
+      ...ETHEREUM.tokens,
+      {
+        address: TOKEN,
+        category: "Volatile",
+        isLiquid: true,
+        isBluechip: false,
+        decimals: 18,
+        illiquidFromBlock,
+      },
+    ],
+  });
+  const record = (config: ChainConfig, block: number) =>
+    createTokenRecord(
+      config,
+      1_678_697_459n,
+      "TKN",
+      TOKEN,
+      "Treasury",
+      WALLET,
+      new BigNumber("0.63"),
+      new BigNumber("100"),
+      BigInt(block),
+    );
+
+  test("liquid before the block", () => {
+    expect(record(withToken(FROM), FROM - 1).isLiquid).toBe(true);
+  });
+
+  test("illiquid at the block (inclusive) and after it", () => {
+    expect(record(withToken(FROM), FROM).isLiquid).toBe(false);
+    expect(record(withToken(FROM), FROM + 1_000_000).isLiquid).toBe(false);
+  });
+
+  test("only the flag changes: value and liquid-backing value are untouched", () => {
+    const before = record(withToken(FROM), FROM - 1);
+    const after = record(withToken(FROM), FROM);
+    expect(after.value).toBe(before.value);
+    expect(after.valueExcludingOhm).toBe(before.valueExcludingOhm);
+    expect(after.multiplier).toBe(before.multiplier);
+  });
+
+  test("a token without it keeps its isLiquid at every block", () => {
+    expect(record(withToken(), FROM).isLiquid).toBe(true);
+    expect(record(withToken(), FROM + 1_000_000).isLiquid).toBe(true);
+  });
+
+  test("token() passes it through", () => {
+    expect(
+      token({
+        address: TOKEN,
+        category: "Volatile",
+        isLiquid: true,
+        isBluechip: false,
+        illiquidFromBlock: FROM,
+      }).illiquidFromBlock,
+    ).toBe(FROM);
   });
 });

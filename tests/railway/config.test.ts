@@ -154,6 +154,13 @@ describe("Railway config-as-code", () => {
       expect(content).toContain("@sha256:");
       expect(content).toContain("apt-get install -y --no-install-recommends ca-certificates");
       expect(content).toContain("--only-upgrade libgcrypt20 libgnutls30");
+      // apt CVE-2026-109518 (high), fixed in 2.6.2 on bookworm.
+      expect(content).toContain("perl-base apt libapt-pkg6.0");
+      // linux-pam CVE-2025-6020 (high) and CVE-2024-22365, zstd CVE-2026-124851
+      // (high) and zlib CVE-2026-85091 / CVE-2026-27171, fixed on bookworm.
+      expect(content).toContain(
+        "libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 zlib1g",
+      );
       expect(content).not.toContain("apt-get upgrade");
       expect(content).toContain("COREPACK_HOME=/corepack");
       expect(content).toContain("pnpm --version");
@@ -173,6 +180,11 @@ describe("Railway config-as-code", () => {
     }
 
     expect(readFileSync("Dockerfile-hasura", "utf8")).toContain("--only-upgrade");
+    expect(readFileSync("Dockerfile-hasura", "utf8")).toMatch(/\blibzstd1\b[\s\S]*\bzlib1g\b/);
+    // cyrus-sasl CVE-2026-107161, fixed in 2.1.27+dfsg2-3ubuntu1.3 on jammy.
+    expect(readFileSync("Dockerfile-hasura", "utf8")).toMatch(
+      /\blibsasl2-2\b[\s\S]*\blibsasl2-modules\b[\s\S]*\blibsasl2-modules-db\b/,
+    );
     expect(readFileSync("Dockerfile-hasura", "utf8")).not.toContain("apt-get upgrade");
     const indexerDockerfile = readFileSync("Dockerfile-indexer", "utf8");
     expect(indexerDockerfile).toContain("WORKDIR /app/apps/indexer");
