@@ -521,6 +521,8 @@ chains:
           - "0x3e6e23198679419cd73bb6376518dcc5168c8260" # WETH-BTRFLY V2
           - "0xdf50fbde8180c8785842c8e316ebe06f542d3443" # FEI-USDC (prices FEI)
           - "0x8fe536c7dc019455cce34746755c64bbe2aa163b" # FPIS-FRAX 1% (prices FPIS)
+          - "0x7ed3f364668cd2b9449a8660974a26a092c64849" # agEUR-USDC 0.05% (prices agEUR)
+          - "0x735a26a57a0a0069dfabd41595a970faf5e1ee8b" # agEUR-USDC 0.01% (prices agEUR)
 
       # ---- Univ2 pricing pools.
       - name: UniswapV2Pool

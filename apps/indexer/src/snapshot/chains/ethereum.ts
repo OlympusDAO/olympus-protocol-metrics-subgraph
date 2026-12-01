@@ -256,14 +256,23 @@ const ERC20_AGEUR_BLOCK = 13_473_069;
 // 14,000,000, far above the Uniswap V2/V3 SPELL pools. Balancer D2D-USDC 80/20
 // (created 13,823,879) is the only PRIME pool with more than a few dollars;
 // it held 3.34M PRIME / $351k USDC at 13,900,000 but only $213 of USDC at
-// 26,277,686. agEUR prices at Chainlink EUR/USD.
+// 26,277,686. agEUR prices from the Uniswap V3 agEUR-USDC pools, not EUR/USD,
+// so the depeg after the Euler exploit shows in its mark (0.631 USDC in the
+// 0.01% pool at 16,831,200, where EUR/USD read 1.074). The 0.05% pool was the
+// deep one until 2022 and the 0.01% pool after; pricing takes the deeper.
 const LP_SUSHI_SPELL_WETH = addr("0xb5De0C3753b6E1B4dBA616Db82767F17513E6d4E");
 const LP_SUSHI_SPELL_WETH_BLOCK = 12_519_150;
 const LP_BALANCER_POOL_D2D_USDC = bytes32(
   "0x27c9f71cc31464b906e0006d4fcbc8900f48f15f00020000000000000000010f",
 );
 const LP_BALANCER_D2D_USDC_BLOCK = 13_823_879;
-const CHAINLINK_FEED_EUR_USD = addr("0xb49f677943BC038e9857d61E7d053CaA2C1734C1");
+const LP_UNISWAP_V3_AGEUR_USDC_005 = addr("0x7ED3F364668cd2b9449a8660974a26A092C64849");
+const LP_UNISWAP_V3_AGEUR_USDC_005_BLOCK = 13_576_174; // getCode
+const LP_UNISWAP_V3_AGEUR_USDC_001 = addr("0x735a26a57A0A0069dfABd41595A970faF5E1ee8b");
+const LP_UNISWAP_V3_AGEUR_USDC_001_BLOCK = 14_615_707; // getCode
+// Euler exploit (first exploit tx 0xc310a0af..., 2023-03-13 08:50:59 UTC).
+// Angle had reserves in Euler and paused agEUR minting and burning.
+const EULER_EXPLOIT_BLOCK = 16_817_996;
 // Tokens legacy tracked (ERC20_TOKENS) that the Envio port dropped, mostly
 // Olympus Pro fees in Treasury V2/V3. First held 2021-04 (SUSHI) to 2022-04
 // (FPIS); sold 2023-01-25 to 2023-04-05, except CRV (under 1 CRV from
@@ -1106,11 +1115,18 @@ const liquidityHandlers: LiquidityHandler[] = [
     startBlock: LP_BALANCER_D2D_USDC_BLOCK,
   },
   {
-    kind: "chainlink",
-    tokens: [ERC20_AGEUR],
-    id: CHAINLINK_FEED_EUR_USD,
-    decimals: 8,
-    startBlock: ERC20_AGEUR_BLOCK,
+    kind: "univ3",
+    tokens: [ERC20_AGEUR, ERC20_USDC],
+    id: LP_UNISWAP_V3_AGEUR_USDC_005,
+    fee: 500,
+    startBlock: LP_UNISWAP_V3_AGEUR_USDC_005_BLOCK,
+  },
+  {
+    kind: "univ3",
+    tokens: [ERC20_AGEUR, ERC20_USDC],
+    id: LP_UNISWAP_V3_AGEUR_USDC_001,
+    fee: 100,
+    startBlock: LP_UNISWAP_V3_AGEUR_USDC_001_BLOCK,
   },
   {
     kind: "chainlink",
@@ -2383,11 +2399,15 @@ export const ETHEREUM: ChainConfig = {
       startBlock: ERC20_PRIME_BLOCK,
       decimals: 18,
     }),
-    // liquidity: liquid. G1 pass: DEX (Uniswap V3 agEUR-USDC, $2.76M USDC at 15,000,000) or Angle redemption, 7 daily slices. G2 pass: ~0% per slice of 4.7k agEUR. G3 pass: Angle normal while held, except the Euler-exploit pause from 2023-03-13; the DAO sold the position through CoW on 2023-05-19. (assessed 2026-10-26)
+    // Until the Euler exploit (16,817,996):
+    // liquidity: liquid. G1 pass: DEX (Uniswap V3 agEUR-USDC, $2.76M USDC at 15,000,000) or Angle redemption, 7 daily slices. G2 pass: ~0% per slice of 4.7k agEUR. G3 pass: Angle normal. (assessed 2026-12-01)
+    // From the Euler exploit until the DAO sold the 33,010.53 agEUR through CoW on 2023-05-19 (dust after):
+    // liquidity: illiquid. DEX: G2 fail (at 16,831,200 the 0.01% pool held $14k USDC and the 0.05% pool $1.8k against a 4.7k agEUR slice, with the two pools quoting 0.631 and 1.000). redeem: G3 fail (Angle paused minting and burning, reserves stuck in Euler). (assessed 2026-12-01)
     token({
       address: ERC20_AGEUR,
       category: "Volatile",
       isLiquid: true,
+      illiquidFromBlock: EULER_EXPLOIT_BLOCK,
       isBluechip: false,
       startBlock: ERC20_AGEUR_BLOCK,
       decimals: 18,

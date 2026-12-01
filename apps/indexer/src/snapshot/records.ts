@@ -29,6 +29,11 @@ export function createTokenRecord(
     same(wallet.address, sourceAddress),
   );
   const token = illiquidWallet ? `${tokenName} - ${illiquidWallet.label}` : tokenName;
+  const illiquidFromBlock = definition?.illiquidFromBlock;
+  const definitionIsLiquid =
+    illiquidFromBlock !== undefined && blockNumber >= BigInt(illiquidFromBlock)
+      ? false
+      : (definition?.isLiquid ?? true);
   return {
     id: `${date}/${config.chainId}/${blockNumber}/${sourceName}/${token}`,
     chainId: config.chainId,
@@ -46,7 +51,7 @@ export function createTokenRecord(
     value: value.toString(10),
     valueExcludingOhm: valueExcludingOhm.toString(10),
     category: category ?? definition?.category ?? "Unknown",
-    isLiquid: illiquidWallet ? false : (definition?.isLiquid ?? true),
+    isLiquid: illiquidWallet ? false : definitionIsLiquid,
     isBluechip: definition?.isBluechip ?? false,
   };
 }

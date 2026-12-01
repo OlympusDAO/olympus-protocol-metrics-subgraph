@@ -36,6 +36,7 @@ export function token(args: {
   multiplier?: string;
   startBlock?: number;
   lastActiveBlock?: number;
+  illiquidFromBlock?: number;
   treasuryExcludedFromBlock?: number;
   decimals?: number;
   isLiability?: boolean;
@@ -52,6 +53,7 @@ export function token(args: {
     decimals: args.decimals ?? 18,
     startBlock: args.startBlock,
     lastActiveBlock: args.lastActiveBlock,
+    illiquidFromBlock: args.illiquidFromBlock,
     treasuryExcludedFromBlock: args.treasuryExcludedFromBlock,
     isLiability: args.isLiability,
     nonStandardBalance: args.nonStandardBalance,

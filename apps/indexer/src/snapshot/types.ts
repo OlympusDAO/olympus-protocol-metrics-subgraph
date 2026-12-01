@@ -63,6 +63,12 @@ export type TokenDefinition = {
   // Last block (inclusive) the token is valued. After it the token prices at
   // zero and emits no records, e.g. UST after its collapse.
   lastActiveBlock?: number;
+  // First block (inclusive) the token is illiquid, overriding `isLiquid` from
+  // there on. For a reclassification that takes effect when the facts changed
+  // (a peg broke, an issuer paused), so earlier history keeps `isLiquid`. Only
+  // the flag changes; value and multiplier are untouched. Handler overrides
+  // and `illiquidWallets` still apply on top.
+  illiquidFromBlock?: number;
   // When true, snapshot-time balance is read via `balanceOf(wallet)` RPC
   // instead of the event-driven TokenBalance ledger. Required for tokens
   // that mutate balances without emitting `Transfer` events:

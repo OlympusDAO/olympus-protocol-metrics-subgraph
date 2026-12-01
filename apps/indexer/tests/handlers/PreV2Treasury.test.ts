@@ -267,7 +267,10 @@ describe("SPELL, PRIME and agEUR", () => {
   const AGEUR = addr("0x1a7e4e63778B4f12a199C062f3eFdD288afCBce8");
   const SUSHI_SPELL_WETH = addr("0xb5De0C3753b6E1B4dBA616Db82767F17513E6d4E");
   const BALANCER_D2D_USDC = "0x27c9f71cc31464b906e0006d4fcbc8900f48f15f00020000000000000000010f";
-  const CHAINLINK_EUR_USD = addr("0xb49f677943BC038e9857d61E7d053CaA2C1734C1");
+  const UNIV3_AGEUR_USDC_005 = addr("0x7ED3F364668cd2b9449a8660974a26A092C64849");
+  const UNIV3_AGEUR_USDC_001 = addr("0x735a26a57A0A0069dfABd41595A970faF5E1ee8b");
+  const USDC = addr("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48");
+  const EULER_EXPLOIT_BLOCK = 16_817_996;
 
   test.each([
     [SPELL, true, 12_454_535],
@@ -288,10 +291,30 @@ describe("SPELL, PRIME and agEUR", () => {
     expect(handler(SUSHI_SPELL_WETH)?.tokens).toContain(SPELL);
     expect(handler(BALANCER_D2D_USDC)).toMatchObject({ kind: "balancer", startBlock: 13_823_879 });
     expect(handler(BALANCER_D2D_USDC)?.tokens).toContain(PRIME);
-    expect(handler(CHAINLINK_EUR_USD)).toMatchObject({
-      kind: "chainlink",
-      tokens: [AGEUR],
-      decimals: 8,
+    // agEUR prices from market, not EUR/USD, so the post-Euler depeg shows.
+    expect(handler(UNIV3_AGEUR_USDC_005)).toMatchObject({
+      kind: "univ3",
+      tokens: [AGEUR, USDC],
+      fee: 500,
+      startBlock: 13_576_174,
+    });
+    expect(handler(UNIV3_AGEUR_USDC_001)).toMatchObject({
+      kind: "univ3",
+      tokens: [AGEUR, USDC],
+      fee: 100,
+      startBlock: 14_615_707,
+    });
+    expect(
+      ETHEREUM.liquidityHandlers.filter(
+        (value) => value.kind === "chainlink" && value.tokens.includes(AGEUR),
+      ),
+    ).toEqual([]);
+  });
+
+  test("agEUR is illiquid from the Euler exploit", () => {
+    expect(getTokenDefinition(ETHEREUM, AGEUR)).toMatchObject({
+      isLiquid: true,
+      illiquidFromBlock: EULER_EXPLOIT_BLOCK,
     });
   });
 
@@ -299,6 +322,9 @@ describe("SPELL, PRIME and agEUR", () => {
     const config = readFileSync(resolve(__dirname, "../../config.yaml"), "utf8").toLowerCase();
     for (const token of [SPELL, PRIME, AGEUR]) expect(config).toContain(`"${token}"`);
     expect(config).toContain(`"${SUSHI_SPELL_WETH}"`);
+    // UniV3 prices come from Swap/Initialize events, so the pools are indexed.
+    expect(config).toContain(`"${UNIV3_AGEUR_USDC_005}"`);
+    expect(config).toContain(`"${UNIV3_AGEUR_USDC_001}"`);
   });
 });
 

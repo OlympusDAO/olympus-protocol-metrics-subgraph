@@ -175,8 +175,11 @@ Counting an asset as liquid needs evidence. Counting it as illiquid does not.
   classification that was wrong from the start), the effective block is the
   definition's `startBlock`.
 
-  The indexer cannot yet vary `isLiquid` or `multiplier` by block. Until it can,
-  changing either rewrites all history on the next reindex, and the PR must say so.
+  A token definition can turn illiquid from a block with `illiquidFromBlock`; earlier
+  history keeps its `isLiquid` (agEUR uses it from the Euler exploit). The indexer
+  can't yet vary `multiplier` by block, or turn an asset liquid from a block. Changing
+  either of those, or `isLiquid` itself, rewrites all history on the next reindex, and
+  the PR must say so.
 
 ## Exceptions
 
