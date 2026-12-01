@@ -47,6 +47,7 @@ RUN DEBIAN_FRONTEND=noninteractive ACCEPT_EULA=Y apt-get update \
     libsystemd0 \
     libudev1 \
     libuuid1 \
+    libzstd1 \
     mount \
     msodbcsql18 \
     openssl \
@@ -60,6 +61,7 @@ RUN DEBIAN_FRONTEND=noninteractive ACCEPT_EULA=Y apt-get update \
     sed \
     tar \
     util-linux \
+    zlib1g \
   && rm -rf /var/lib/apt/lists/*
 ENV HASURA_GRAPHQL_ENABLE_CONSOLE=false
 USER hasura
