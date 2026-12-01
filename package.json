@@ -49,13 +49,13 @@
     "bignumber.js": "11.1.5",
     "envio": "3.14.0",
     "tsx": "4.23.15",
-    "viem": "2.57.7"
+    "viem": "2.57.16"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
     "@types/node": "24.19.2",
     "typescript": "6.0.3",
-    "vitest": "4.1.12"
+    "vitest": "5.1.0"
   },
   "engines": {
     "node": "^24",
