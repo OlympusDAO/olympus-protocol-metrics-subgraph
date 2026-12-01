@@ -93,6 +93,7 @@ export type PositionReadMethod =
   | "stabilityPool.ethGain"
   | "stabilityPool.lqtyGain"
   | "vlCvx.unlockable"
+  | "vlCvx.locked"
   | "auraLocker.total"
   | "rlBtrfly.unlockable"
   | "aura.earned"

@@ -226,7 +226,7 @@ describe("vlCVX v1", () => {
       category: "Volatile",
       isLiquid: false,
       startBlock: 13_153_663,
-      positionRead: { method: "erc20.balanceOf", wallets: [CONVEX_CVX_ALLOCATOR] },
+      positionRead: { method: "vlCvx.locked", wallets: [CONVEX_CVX_ALLOCATOR] },
     });
     expect(getTokenDecimals(ETHEREUM.tokens, VLCVX_V1)).toBe(18);
     expect(ETHEREUM.liquidityHandlers.find((handler) => handler.id === VLCVX_V1)).toMatchObject({

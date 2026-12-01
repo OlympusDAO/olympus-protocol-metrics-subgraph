@@ -2475,8 +2475,11 @@ export const ETHEREUM: ChainConfig = {
       startBlock: ERC20_THOR_BLOCK,
       decimals: 18,
     }),
-    // CvxLocker v1 emits no Transfer; balanceOf is the CVX still locked. Only
-    // the CVX allocator ever locked in it.
+    // CvxLocker v1 emits no Transfer. Read lockedBalances().locked, not
+    // balanceOf: balanceOf is voting weight and leaves out locks made in the
+    // current epoch (810,426 vs 814,369.958 locked at block 13,958,400).
+    // Expired CVX is the separate "Unlocked (vlCVX V1)" read. Only the CVX
+    // allocator ever locked in it.
     // liquidity: illiquid. unlock: G1 fail (17-week lock, lockDuration 10,281,600s). DEX: G1 fail (non-transferable). G3 n/a (no passing path). (assessed 2026-10-26)
     token({
       address: ERC20_CVX_VL_V1,
@@ -2485,7 +2488,7 @@ export const ETHEREUM: ChainConfig = {
       isBluechip: false,
       startBlock: ERC20_CVX_VL_V1_BLOCK,
       decimals: 18,
-      positionRead: { method: "erc20.balanceOf", wallets: [CONVEX_CVX_ALLOCATOR] },
+      positionRead: { method: "vlCvx.locked", wallets: [CONVEX_CVX_ALLOCATOR] },
     }),
     // vlAURA is valued from AuraLocker.lockedBalances, not balanceOf; the
     // definition carries its category and price path.

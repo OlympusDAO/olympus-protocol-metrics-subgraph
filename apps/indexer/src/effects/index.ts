@@ -318,6 +318,18 @@ const POSITION_READS: Record<
     args: walletArg,
     pick: (result) => (result as readonly [bigint, bigint, bigint, unknown])[1],
   },
+  // Unexpired principal, including locks made this epoch. balanceOf is voting
+  // weight and leaves those out until the next epoch starts.
+  "vlCvx.locked": {
+    abi: lockedBalancesAbi([
+      { name: "amount", type: "uint112" },
+      { name: "boosted", type: "uint112" },
+      { name: "unlockTime", type: "uint32" },
+    ]),
+    functionName: "lockedBalances",
+    args: walletArg,
+    pick: (result) => (result as readonly [bigint, bigint, bigint, unknown])[2],
+  },
   "auraLocker.total": {
     abi: lockedBalancesAbi([
       { name: "amount", type: "uint112" },
