@@ -734,6 +734,7 @@ test("production apply provisions planned buckets and verifies a fresh plan befo
     drifted = false,
     stale = false,
     staged = 0,
+    advanceAfter,
   } = {}) {
     let changes = [create];
     const calls = [];
@@ -744,7 +745,13 @@ test("production apply provisions planned buckets and verifies a fresh plan befo
           repos: {
             async getBranch() {
               calls.push("verify master");
-              return { data: { commit: { sha: "merged-release" } } };
+              return {
+                data: {
+                  commit: {
+                    sha: calls.includes(advanceAfter) ? "newer-release" : "merged-release",
+                  },
+                },
+              };
             },
           },
         },
@@ -847,12 +854,18 @@ test("production apply provisions planned buckets and verifies a fresh plan befo
     } else if (stale) {
       await assert.rejects(apply, /stale environment ETag/);
       assert.deepEqual(calls, ["verify master", "inventory"]);
+    } else if (advanceAfter) {
+      await assert.rejects(apply, /Production branch advanced/);
+      assert(!calls.includes("apply"));
+      assert(!calls.includes("attach bucket"));
+      assert.equal(calls.includes("create bucket"), advanceAfter === "create bucket");
     } else {
       await apply;
       assert.deepEqual(calls, [
         "verify master",
         "inventory",
-        ...(exists ? [] : ["create bucket"]),
+        ...(exists ? [] : ["verify master", "create bucket"]),
+        "verify master",
         "attach bucket",
         "plan",
         "verify master",
@@ -866,6 +879,9 @@ test("production apply provisions planned buckets and verifies a fresh plan befo
   await reconcile({ drifted: true });
   await reconcile({ stale: true });
   await reconcile({ staged: 1 });
+  await reconcile({ advanceAfter: "inventory" });
+  await reconcile({ exists: false, advanceAfter: "inventory" });
+  await reconcile({ exists: false, advanceAfter: "create bucket" });
 });
 
 test("native CI apply requires applied/noop result and every change, never exit zero or raw output", async () => {

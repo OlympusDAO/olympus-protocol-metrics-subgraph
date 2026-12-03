@@ -40,7 +40,16 @@ function bucketApi(query, variables) {
   }
 }
 
-function provisionPlannedBuckets(plan, creates) {
+async function verifyCurrentMaster({ github, context }) {
+  const { data: branch } = await github.rest.repos.getBranch({
+    ...context.repo,
+    branch: "master",
+  });
+  if (branch.commit.sha !== context.sha)
+    throw new Error("Production branch advanced; refusing an outdated queued apply.");
+}
+
+async function provisionPlannedBuckets(plan, creates, release) {
   const project = process.env.RAILWAY_PROJECT_ID;
   const env = process.env.RAILWAY_ENVIRONMENT_ID;
   if (!project || !env || plan.environmentId !== env || !plan.configEtag)
@@ -104,12 +113,14 @@ function provisionPlannedBuckets(plan, creates) {
       .map(({ node }) => node)
       .filter((node) => node?.name === name && !node.deletedAt);
     if (matches.length > 1) throw new Error("Railway returned ambiguous project bucket names.");
-    const bucket =
-      matches[0] ??
-      bucketApi(
+    let bucket = matches[0];
+    if (!bucket) {
+      await verifyCurrentMaster(release);
+      bucket = bucketApi(
         `mutation($input: BucketCreateInput!) { bucketCreate(input: $input) { id name } }`,
         { input: { projectId: project, environmentId: null, name } },
       ).bucketCreate;
+    }
     if (typeof bucket?.id !== "string" || !bucket.id.trim() || bucket.name !== name)
       throw new Error("Railway did not identify the planned bucket.");
 
@@ -122,6 +133,7 @@ function provisionPlannedBuckets(plan, creates) {
     patch[bucket.id] = { region, isCreated: true };
   }
   if (Object.keys(patch).length) {
+    await verifyCurrentMaster(release);
     const committed = bucketApi(
       `mutation($env: String!, $patch: EnvironmentConfig!) {
         environmentPatchCommit(environmentId: $env, patch: $patch, skipDeploys: true,
@@ -288,23 +300,12 @@ module.exports = {
         );
       }
     }
-    const { data: branch } = await github.rest.repos.getBranch({
-      ...context.repo,
-      branch: "master",
-    });
-    if (branch.commit.sha !== context.sha) {
-      throw new Error("Production branch advanced; refusing an outdated queued apply.");
-    }
+    await verifyCurrentMaster({ github, context });
   },
   async apply({ github, context, core }) {
     if (!process.env.RAILWAY_API_TOKEN)
       throw new Error("Set the production environment-only RAILWAY_DEPLOY_TOKEN secret.");
-    const { data: branch } = await github.rest.repos.getBranch({
-      ...context.repo,
-      branch: "master",
-    });
-    if (branch.commit.sha !== context.sha)
-      throw new Error("Production branch advanced; refusing an outdated queued apply.");
+    await verifyCurrentMaster({ github, context });
     let savedPlan = readSavedPlan();
     const buckets = plannedBucketCreates(savedPlan);
     if (buckets.length) {
@@ -312,7 +313,7 @@ module.exports = {
         (change) => !buckets.includes(change),
       );
       // Native apply can create the project bucket without its environment instance.
-      provisionPlannedBuckets(savedPlan, buckets);
+      await provisionPlannedBuckets(savedPlan, buckets, { github, context });
       await module.exports.plan({ core });
       await module.exports.verify({ github, context });
       savedPlan = readSavedPlan();
