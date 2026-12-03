@@ -44,7 +44,7 @@ fresh named volume, then checks the candidate on that same volume. It verifies
 cluster identity, nonempty data, TLS certificate, PGDATA and restart persistence.
 The old image is an isolated comparison input in `.railway/images.json`, not a
 shipped release image. Integration independently prepares the exact current
-provider PostgreSQL 18.6, official local Alpine PostgreSQL 18.6 and historical PostgreSQL 18 refs
+provider PostgreSQL 18.7, official local Alpine PostgreSQL 18.6 and historical PostgreSQL 18 refs
 it consumes; unavailable prerequisites
 fail. MinIO/MC are Compose fixtures and are not used by this HTTP S3 integration.
 Live-provider indexer tests remain separate opt-in tests in the ordinary suite.
