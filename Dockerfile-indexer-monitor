@@ -1,6 +1,6 @@
 FROM node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS base
 WORKDIR /app
-RUN apk upgrade --no-cache libcrypto3 libssl3 zlib
+RUN apk upgrade --no-cache busybox busybox-binsh libcrypto3 libssl3 ssl_client zlib
 
 FROM base AS build
 ENV CI=true

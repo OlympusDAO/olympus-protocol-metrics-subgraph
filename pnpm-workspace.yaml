@@ -93,11 +93,8 @@ overrides:
   # nanoid GHSA-2v37-7h3g-55p8 (high, zero-size custom generator loop),
   # fixed in 3.3.18. Scope this to the vulnerable 3.x range.
   "nanoid@>=3.0.0 <3.3.18": "3.3.18"
-  # ws GHSA-96hv-2xvq-fx4p (high, memory-exhaustion DoS from tiny fragments),
-  # fixed in 8.21.0. Pulled transitively via envio>ink>ws. The prior cap of
-  # 8.20.1 predates this advisory and is still vulnerable; bumped to 8.21.0
-  # (released 2026-05-22, past the 7-day cutoff). Range-scoped per convention.
-  "ws@>=8.0.0 <8.21.0": "8.21.0"
+  # ws GHSA-37g9-w4hg-h9qr (high), fixed in 8.23.0. Pulled by viem and isows.
+  "ws@>=8.0.0 <8.23.0": "8.23.0"
   # Vite dev-server path traversal (GHSA-p4f5-76q4-ffq7), fixed on the same minor.
   "vite@>=8.0.0 <8.1.7": "8.1.7"
   # esbuild GHSA-gv7w-rqvm-qjhr (RCE via NPM_CONFIG_REGISTRY in the Deno

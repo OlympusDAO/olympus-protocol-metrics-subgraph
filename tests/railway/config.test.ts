@@ -645,7 +645,9 @@ describe("Railway config-as-code", () => {
     expect(instructions).toContain("RUN pnpm install --frozen-lockfile --filter indexer-monitor");
     expect(instructions).toContain("RUN pnpm --filter indexer-monitor build");
     expect(instructions).toContain("RUN pnpm --filter indexer-monitor deploy --prod /deploy");
-    expect(dockerfile).toContain("RUN apk upgrade --no-cache libcrypto3 libssl3 zlib");
+    expect(instructions).toContain(
+      "RUN apk upgrade --no-cache busybox busybox-binsh libcrypto3 libssl3 ssl_client zlib",
+    );
     expect(dockerfile).toContain("rm -rf /usr/local/lib/node_modules /opt/yarn*");
     expect(instructions.filter((line) => line.startsWith("COPY "))).toEqual([
       "COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./",

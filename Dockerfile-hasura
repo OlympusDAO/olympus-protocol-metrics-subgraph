@@ -38,6 +38,9 @@ RUN DEBIAN_FRONTEND=noninteractive ACCEPT_EULA=Y apt-get update \
     libpq5 \
     libpython3.10-minimal \
     libpython3.10-stdlib \
+    libsasl2-2 \
+    libsasl2-modules \
+    libsasl2-modules-db \
     libsqlite3-0 \
     libsmartcols1 \
     libsqlite3-0 \
