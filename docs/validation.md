@@ -43,10 +43,11 @@ The isolated PostgreSQL compatibility test starts the previous template on a
 fresh named volume, then checks the candidate on that same volume. It verifies
 cluster identity, nonempty data, TLS certificate, PGDATA and restart persistence.
 The old image is an isolated comparison input in `.railway/images.json`, not a
-shipped release image. Integration independently prepares the exact current
-provider PostgreSQL 18.7, official local Alpine PostgreSQL 18.6 and historical PostgreSQL 18 refs
-it consumes; unavailable prerequisites
-fail. MinIO/MC are Compose fixtures and are not used by this HTTP S3 integration.
+shipped release image. Integration pulls the current Railway PostgreSQL 18 tag,
+the pinned local Alpine 18.6 image and the historical comparison image. It
+verifies that the current Railway image stays on PostgreSQL 18 without
+downgrading the fixture. Missing images fail the check. MinIO/MC are Compose
+fixtures and are not used by this HTTP S3 integration.
 Live-provider indexer tests remain separate opt-in tests in the ordinary suite.
 The indexer fixture checks that a changed `chainIdMode` causes a nonzero native
 exit and preserves the stored configuration and sentinel. It resets the verified
@@ -56,11 +57,10 @@ survive this reset.
 
 The inventory has fixed `built`, `provider`, `local` and `comparison` groups.
 Every built application is built and gated, without classification/deduplication
-rules. A whole-project SDK/inventory test checks complete membership and that
-provider entries are exactly the configured Railway PostgreSQL resources.
-Provider images are advisory-provider/not-run by default: upstream maintains
-their contents, while this repository selects pinned refs. Optional provider
-scans allow vulnerabilities but fail execution/registry errors.
+rules. A whole-project SDK/inventory test checks complete membership and
+the configured Railway PostgreSQL template tag. Provider images are
+advisory-provider/not-run by default. Optional provider scans allow
+vulnerabilities but fail execution or registry errors.
 
 Local PostgreSQL and MinIO/MC are local development/test fixtures, not deployed
 by Railway IaC, excluded by explicit user policy. Historical fixtures are also

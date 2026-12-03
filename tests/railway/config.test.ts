@@ -459,19 +459,22 @@ describe("Railway config-as-code", () => {
   });
 
   test("SDK callback rejects drift, preserves resources and emits imported TCP removals", async () => {
+    const configuredImage = "ghcr.io/railwayapp-templates/postgres-ssl:18.6";
     const nodes = ["Postgres", "indexer", "indexer-monitor", "metrics-api", "rpc-cache"].map(
       (serviceName) => ({
         serviceId: serviceName,
         serviceName,
+        source: { image: serviceName === "Postgres" ? configuredImage : null },
         domains: {
           serviceDomains: [] as { id: string; domain: string; targetPort: number | null }[],
           customDomains: [],
         },
       }),
     );
+    const postgresNode = nodes.find((node) => node.serviceName === "Postgres");
     const indexerNode = nodes.find((node) => node.serviceName === "indexer");
     const apiNode = nodes.find((node) => node.serviceName === "metrics-api");
-    if (!indexerNode || !apiNode) throw new Error("Missing indexer or API fixture");
+    if (!postgresNode || !indexerNode || !apiNode) throw new Error("Missing service fixture");
     const response = {
       data: {
         environment: {
@@ -523,12 +526,20 @@ describe("Railway config-as-code", () => {
       await expect(malformed).rejects.toThrow("Cannot establish safe Railway");
       await expect(malformed).rejects.not.toThrow("fixture-sensitive-provider-response");
       indexerNode.domains.serviceDomains = [];
+      postgresNode.source.image = null;
+      execute.mockReturnValue(JSON.stringify(response));
+      await expect(Promise.resolve().then(() => evaluate())).rejects.toThrow(
+        "Cannot read the existing main Postgres image",
+      );
+      postgresNode.source.image = configuredImage;
       execute.mockReturnValue(JSON.stringify(response));
       const definition = JSON.parse(JSON.stringify(await evaluate()));
       expect(
         definition.resources.find((r: ResourceNode) => r.address === "database.Postgres"),
       ).toMatchObject({
         type: "database",
+        image: configuredImage,
+        source: { image: configuredImage },
         deploy: { requiredMountPath: "/var/lib/postgresql/data" },
         networking: { privateNetworkEndpoint: "postgres", tcpProxies: { 5432: null, 15432: null } },
       });
@@ -555,6 +566,10 @@ describe("Railway config-as-code", () => {
         type: "literal",
         value: `\${{ secret(64, "0123456789abcdef") }}`,
       });
+      expect(
+        definition.resources.find((r: ResourceNode) => r.address === "service.rpc-cache-postgres")
+          .source.image,
+      ).toBe(images.provider["postgres-production"]);
       const previewDomain = { id: "preview", domain: "metrics-preview.example", targetPort: null };
       apiNode.domains.serviceDomains = [previewDomain];
       execute.mockReturnValue(JSON.stringify(response));
@@ -574,6 +589,7 @@ describe("Railway config-as-code", () => {
       const cacheDatabaseNode = {
         serviceId: "cache-db",
         serviceName: "rpc-cache-postgres",
+        source: { image: images.provider["postgres-production"] },
         domains: { serviceDomains: [], customDomains: [] },
       };
       nodes.push(cacheDatabaseNode);
@@ -632,8 +648,8 @@ describe("Railway config-as-code", () => {
       images.provider["postgres-production"],
       images.provider["postgres-production"],
     ]);
-    expect(images.provider["postgres-production"]).toMatch(
-      /^ghcr\.io\/railwayapp-templates\/postgres-ssl:/,
+    expect(images.provider["postgres-production"]).toBe(
+      "ghcr.io/railwayapp-templates/postgres-ssl:18",
     );
   });
 

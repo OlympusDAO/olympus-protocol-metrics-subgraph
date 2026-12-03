@@ -32,12 +32,12 @@ networking does not authenticate trusted service callers.
 
 ## Railway enforcement and acceptance
 
-The definition preserves the imported `database.Postgres` resource, volume
-identity, credentials, mount path and template behavior. After SDK project
+The definition preserves the imported `database.Postgres` resource, its current
+image reference, volume identity, credentials, mount path and template behavior. After SDK project
 normalization it emits explicit domain allowlists and null TCP tombstones for
 canonical ports and all current proxy ports found by the read-only preflight.
 With a real environment ID, the preflight reads `config(decryptVariables:false)`,
-service identities/domains and volume metadata. Config values remain in memory;
+service identities/domains, the main database source and volume metadata. Config values remain in memory;
 they are not logged or stored. Incomplete pages, malformed identities/ports,
 unknown services, unaccounted config IDs and unexpected HTTP domains fail closed.
 Offline evaluation permits missing resources so new-resource previews still work.
@@ -80,19 +80,19 @@ multi-platform digest in [the image inventory](../.railway/images.json), with pa
 `/var/lib/postgresql` and default `PGDATA=/var/lib/postgresql/18/docker`.
 Compose uses fresh versioned ephemeral `postgres18-data` and
 `rpc-cache-postgres18-data` volumes. Existing older local clusters are not
-migrated or deleted. Both production PostgreSQL 18 databases use the same pinned
-`postgres-ssl:18.7` image in that inventory. Preserve template TLS, environment variables,
-PGDATA, mount paths and volume identities. No custom image, major upgrade or
-storage migration is introduced.
+migrated or deleted. The cache database uses Railway's `postgres-ssl:18` tag.
+An existing main Postgres database keeps its exact configured image reference.
+Preserve template TLS, environment variables, PGDATA, mount paths and volume identities.
 
 [Validation](validation.md) owns the scan policy: all five built applications and
 Dockerfiles are gated; configured provider PostgreSQL is optional/advisory;
 local development/test and historical fixtures are excluded, with explicit
-reasons. Fixed inventory membership is checked against the whole evaluated
-project. Database refs/resources and required functional integration remain
-unchanged. Historical scan findings remain historical, not clean-image claims.
+reasons. Fixed inventory membership is checked against the offline projection
+of the whole project. The advisory provider scan covers the configured template
+tag. Historical scan findings remain historical, not clean-image claims.
 
-Before applying the 18.7 pin to an existing database, review the
+Before a separately approved PostgreSQL update, review the target release notes.
+For an upgrade to 18.7, review the
 [PostgreSQL 18.7 release notes](https://www.postgresql.org/docs/release/18.7/)
 and skipped minor release notes. No `pg_upgrade` or dump/reload is needed for
 same-major updates. Inventory affected indexes before targeted maintenance:

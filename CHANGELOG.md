@@ -12,7 +12,7 @@
   secret scans, required integration fixtures and isolated dependency audits.
 - Use PostgreSQL 18.6 for fresh ephemeral local fixtures. Configured provider
   images remain advisory scans; local fixtures are excluded from default scans.
-- Pin the two Railway PostgreSQL services to the provider's 18.7 image.
+- Preserve the main Railway PostgreSQL image and track PostgreSQL 18 for the cache database.
 
 Live Railway changes and publication require separate approval. Client-package
 release history remains in [its changelog](apps/client/CHANGELOG.md).

@@ -253,7 +253,7 @@ pnpm run plan:railway:bootstrap --environment "$METRICS_ENVIRONMENT_ID"
 
 Review `railway-plan.json`. Expect changes only to `service.rpc-cache`,
 `service.rpc-cache-postgres`, and `volume.rpc-cache-postgres-volume`. Verify the
-private endpoints, volume attachment, image pin and preserved variables. After
+private endpoints, volume attachment, image reference and preserved variables. After
 separate live approval, apply that saved plan.
 
 ```sh
@@ -282,6 +282,10 @@ railway variable set --project "$METRICS_PROJECT_ID" \
 ```
 
 Confirm that `rpc-cache` tracks `master` and has Wait for CI enabled.
+The cache database uses Railway's PostgreSQL `:18` tag. It can pick up newer
+18.x images on redeploy. Set Railway's separate
+[Image Auto Updates policy](https://docs.railway.com/deployments/image-auto-updates)
+if automatic redeploys are wanted.
 
 ### Release bootstrap ownership
 
@@ -380,13 +384,11 @@ to check what the full rollout will change.
 pnpm run plan:railway --environment "$METRICS_ENVIRONMENT_ID"
 ```
 
-Review the seven planned indexer routes and the main Postgres source. Resolve
-any main Postgres image change through separately approved maintenance before
-the full apply. From a verified Postgres connection, run `SHOW server_version;`.
-Use the [pinned 18.7 image](images.json) and preserve TLS, PGDATA, the mount path,
-and the existing volume identity. If a database already runs a newer minor
-release, stop and review the pin. Plan again after maintenance to verify that
-the full apply has no main Postgres image change.
+Review the seven planned indexer routes. Verify that the plan keeps the main
+Postgres image, TLS, PGDATA, mount path, and volume identity. IaC reads the
+image already configured on the main Postgres service. Stop if the plan shows
+an image change. The first RPC cache rollout requires no main Postgres image
+maintenance.
 
 ### Prepare Envio 3.19 storage
 

@@ -59,7 +59,7 @@ test("shipped artifact images use compiled production closures", () => {
   }
 });
 
-test("patched upstream template preserves an existing PostgreSQL 18 cluster and TLS", {
+test("Railway PostgreSQL 18 template preserves an existing cluster and TLS", {
   timeout: 120_000,
 }, async (t) => {
   const prefix = `metrics-pg-compat-${randomBytes(5).toString("hex")}`;
@@ -125,6 +125,7 @@ test("patched upstream template preserves an existing PostgreSQL 18 cluster and 
     "CREATE TABLE compatibility_marker (id int PRIMARY KEY); INSERT INTO compatibility_marker VALUES (42)",
   );
   const systemId = sql(previous, "SELECT system_identifier FROM pg_control_system()");
+  const previousVersion = Number(sql(previous, "SHOW server_version_num"));
   const certificate = docker("exec", previous, "sha256sum", sql(previous, "SHOW ssl_cert_file"));
   docker("stop", previous);
   start(candidate, images.provider["postgres-production"]);
@@ -136,7 +137,9 @@ test("patched upstream template preserves an existing PostgreSQL 18 cluster and 
   assert.equal(sql(candidate, "SHOW ssl"), "on");
   assert.equal(sql(candidate, "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"), "t");
   assert.equal(sql(candidate, "SHOW data_directory"), "/var/lib/postgresql/data/pgdata");
-  assert.equal(sql(candidate, "SHOW server_version_num"), "180007");
+  const candidateVersion = Number(sql(candidate, "SHOW server_version_num"));
+  assert.equal(Math.trunc(candidateVersion / 10000), 18);
+  assert.ok(candidateVersion >= previousVersion, "Candidate would downgrade PostgreSQL");
   assert.equal(
     docker("exec", candidate, "sha256sum", sql(candidate, "SHOW ssl_cert_file")),
     certificate,

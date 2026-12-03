@@ -145,7 +145,7 @@ async function scan(name, reference, advisory = false) {
   );
 }
 const providerReason =
-  "Upstream maintains image contents; the repository selects the pinned tag/digest. Findings are reviewed separately, not treated as owned-app failures.";
+  "Upstream maintains image contents; the repository selects the template tag. Findings are reviewed separately, not treated as owned-app failures.";
 async function images() {
   report.providerImages = Object.entries(inventory.provider).map(([name, reference]) => ({
     name,

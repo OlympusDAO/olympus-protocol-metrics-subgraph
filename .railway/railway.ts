@@ -25,6 +25,7 @@ const postgresPasswordGenerator = `\${{ secret(64, "0123456789abcdef") }}`;
 
 function existingResources(ctx: RailwayContext):
   | {
+      postgresImage?: string;
       volumeSizes: ReadonlyMap<string, number>;
       tcpPorts: ReadonlyMap<string, number[]>;
     }
@@ -36,7 +37,7 @@ function existingResources(ctx: RailwayContext):
         "railway",
         [
           "api",
-          "query($id: String!) { environment(id: $id) { config(decryptVariables: false) serviceInstances(first: 100) { edges { node { serviceId serviceName domains { serviceDomains { id domain targetPort } customDomains { id domain targetPort } } } } pageInfo { hasNextPage } } volumeInstances(first: 100) { edges { node { sizeMB volume { name } } } pageInfo { hasNextPage } } } }",
+          "query($id: String!) { environment(id: $id) { config(decryptVariables: false) serviceInstances(first: 100) { edges { node { serviceId serviceName source { image } domains { serviceDomains { id domain targetPort } customDomains { id domain targetPort } } } } pageInfo { hasNextPage } } volumeInstances(first: 100) { edges { node { sizeMB volume { name } } } pageInfo { hasNextPage } } } }",
           "--var",
           `id=${ctx.environmentId}`,
           "--compact",
@@ -70,8 +71,16 @@ function existingResources(ctx: RailwayContext):
     );
     if (volumeSizes.size !== volumes.edges.length)
       throw new ExposureError("Ambiguous volume lookup");
+    const tcpPorts = currentExposure(result.data.environment.config, services.edges);
+    const postgres = services.edges.find(
+      (edge: { node: { serviceName: string } }) => edge.node.serviceName === "Postgres",
+    )?.node;
+    const postgresImage: unknown = postgres?.source?.image;
+    if (postgres && (typeof postgresImage !== "string" || !postgresImage.trim()))
+      throw new ExposureError("Cannot read the existing main Postgres image");
     return {
-      tcpPorts: currentExposure(result.data.environment.config, services.edges),
+      postgresImage: typeof postgresImage === "string" ? postgresImage : undefined,
+      tcpPorts,
       volumeSizes,
     };
   } catch (error) {
@@ -155,7 +164,7 @@ export default defineRailway((ctx) => {
     sizeMB: size("rpc-cache-postgres-volume", 20000),
   });
   const postgres = database("Postgres", "postgres", {
-    image: images.provider["postgres-production"],
+    image: live?.postgresImage ?? images.provider["postgres-production"],
     region,
     defaultMountPath: mountPath,
   });
