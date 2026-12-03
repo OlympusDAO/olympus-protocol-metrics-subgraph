@@ -140,6 +140,8 @@ export async function verifyIndexerResumeAndReset(t, runtime = "docker") {
       ENVIO_PG_DATABASE: "railway",
       ENVIO_PG_SSL_MODE: "false",
       ENVIO_TUI: "false",
+      PORT: "9898",
+      RAILWAY_SERVICE_ID: "fixture",
       HASURA_GRAPHQL_ENDPOINT: `http://${hasura}:8080/v1/graphql`,
       HASURA_GRAPHQL_ADMIN_SECRET: "fixture",
       ...Object.fromEntries(
@@ -158,7 +160,18 @@ export async function verifyIndexerResumeAndReset(t, runtime = "docker") {
     `INSERT INTO "BackfillSentinel" (id,"chainId","seededAtBlock","firedAtBlock",seeded,skipped) VALUES ('resume-fixture',1,1,0,1,0)`,
   );
   const sentinel = () => sql(`SELECT count(*) FROM "BackfillSentinel" WHERE id='resume-fixture'`);
+  const databaseWaits = () =>
+    logs().split("Waiting up to 10 minutes for Postgres to accept connections").length - 1;
+  const initialWaits = databaseWaits();
+  docker("stop", pg);
   docker("restart", indexer);
+  await eventually(
+    () =>
+      databaseWaits() > initialWaits &&
+      docker("inspect", "--format", "{{.State.Status}}", indexer) === "running",
+    "Indexer did not stay running while Postgres was unavailable",
+  );
+  docker("start", pg);
   await eventually(() => {
     const output = logs();
     return output.includes("Resuming") || output.includes("resum");
@@ -243,6 +256,6 @@ export async function verifyIndexerResumeAndReset(t, runtime = "docker") {
   assert.deepEqual(JSON.parse(storedConfig()), originalConfig);
   assert.equal(sentinel(), "0");
   console.log(
-    "Native Envio resumed, exited on incompatible storage with data intact, and restarted after the PostgreSQL-host schema reset. Template TLS/PGDATA verified.",
+    "Native Envio waited for Postgres and resumed, exited on incompatible storage with data intact, and restarted after the PostgreSQL-host schema reset. Template TLS/PGDATA verified.",
   );
 }

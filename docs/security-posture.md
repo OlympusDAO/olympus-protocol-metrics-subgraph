@@ -116,7 +116,7 @@ bounded failure restart policy. Source IaC has no indexer healthcheck.
 Persisted configuration includes the Envio version, so an upgrade can refuse
 an older cluster. Rehearse on a clone before approving a live rebuild.
 Operators reset the verified indexer schema from its PostgreSQL host only
-after stopping all writers. See the [manual reset runbook](railway-metrics-api.md#manual-indexer-reset).
+after stopping all writers. See the [manual reset runbook](../.railway/README.md#manual-indexer-reset).
 Main TypeScript is exactly 7.0.2 for build/typecheck and Envio's native handler-check CLI.
 
 The pnpm policy uses preferred `audit.ignore`. pnpm 11.28.13 still recognizes

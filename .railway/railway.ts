@@ -198,14 +198,10 @@ export default defineRailway((ctx) => {
     },
   });
 
-  // The first plan provisions the cache while indexer traffic still uses its current endpoints.
-  const bootstrap = process.env.METRICS_RAILWAY_CACHE_BOOTSTRAP === "1";
   const routes = Object.fromEntries(
     Object.entries(rpcVariables).map(([id, key]) => [
       key,
-      bootstrap
-        ? preserve()
-        : `http://\${{rpc-cache.RAILWAY_PRIVATE_DOMAIN}}:4000/metrics/evm/${id}`,
+      `http://\${{rpc-cache.RAILWAY_PRIVATE_DOMAIN}}:4000/metrics/evm/${id}`,
     ]),
   );
   const indexer = service("indexer", {
@@ -226,12 +222,16 @@ export default defineRailway((ctx) => {
     env: {
       ...preserved([
         "ENVIO_API_TOKEN",
+        "ENVIO_MAX_PARTITION_CONCURRENCY",
         "ENVIO_PG_DATABASE",
         "ENVIO_PG_HOST",
         "ENVIO_PG_PASSWORD",
         "ENVIO_PG_PORT",
         "ENVIO_PG_SSL_MODE",
         "ENVIO_PG_USER",
+        "ENVIO_RPC_HTTP_BATCH_SIZE",
+        "ENVIO_RPC_MULTICALL_BATCH_SIZE",
+        "ENVIO_RPC_TIMEOUT_MS",
         ...hasuraKeys,
       ]),
       PORT: "9898",
@@ -274,7 +274,11 @@ export default defineRailway((ctx) => {
     build: build("hasura", []),
     deploy: { ...limits(), ...failure("/healthz") },
     env: {
-      ...preserved(["HASURA_GRAPHQL_ADMIN_SECRET", "HASURA_GRAPHQL_DATABASE_URL"]),
+      ...preserved([
+        "HASURA_GRAPHQL_ADMIN_SECRET",
+        "HASURA_GRAPHQL_DATABASE_URL",
+        "HASURA_GRAPHQL_ENABLED_LOG_TYPES",
+      ]),
       PORT: "8080",
     },
   });
@@ -287,7 +291,13 @@ export default defineRailway((ctx) => {
       ...sharedWatch,
     ]),
     deploy: { ...limits(), cronSchedule: "15 * * * *", restartPolicyType: "NEVER" },
-    env: preserved([...artifactKeys, ...hasuraKeys]),
+    env: preserved([
+      ...artifactKeys,
+      ...hasuraKeys,
+      "PUBLISHER_LOCK_TTL_MS",
+      "PUBLISHER_PUBLIC_START_DATE",
+      "PUBLISHER_REQUEST_TIMEOUT_MS",
+    ]),
   });
   const metricsApiPort = publicHttpTargetPorts["metrics-api"];
   const metricsApi = service("metrics-api", {

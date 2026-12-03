@@ -6,6 +6,7 @@ import { describe, expect, test, vi } from "vitest";
 import images from "../../.railway/images.json";
 import { currentExposure } from "../../.railway/networking";
 import defineInfrastructure from "../../.railway/railway";
+import defineCacheBootstrap, { partial } from "../../.railway/rpc-cache-bootstrap";
 
 vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
 
@@ -13,9 +14,9 @@ const { parse } = createRequire(new URL("../../apps/indexer/package.json", impor
   "yaml",
 );
 
-async function graph(environment = "production") {
+async function graph(environment = "production", define = defineInfrastructure) {
   const ctx = createRailwayContext({ environment });
-  const evaluated = await defineInfrastructure(ctx, () => {
+  const evaluated = await define(ctx, () => {
     throw new Error("Unexpected project helper");
   });
   const definition: typeof evaluated = JSON.parse(JSON.stringify(evaluated));
@@ -34,6 +35,16 @@ async function graph(environment = "production") {
 }
 
 describe("Railway config-as-code", () => {
+  test("bootstraps only the private RPC cache and its database and volume", async () => {
+    const { addresses } = await graph("production", defineCacheBootstrap);
+    expect(partial).toBe("rpc-cache-bootstrap");
+    expect(addresses).toEqual([
+      "service.rpc-cache",
+      "service.rpc-cache-postgres",
+      "volume.rpc-cache-postgres-volume",
+    ]);
+  });
+
   test.each(["staging", "olympus-protocol-metrics--pr-406"])(
     "lets %s follow its own branch without attaching the production domain",
     async (environment) => {
@@ -192,15 +203,6 @@ describe("Railway config-as-code", () => {
       expect(get("service.rpc-cache")).toHaveProperty(["variables", `UPSTREAM_RPC_URL_${id}`], {
         type: "preserve",
       });
-    }
-    vi.stubEnv("METRICS_RAILWAY_CACHE_BOOTSTRAP", "1");
-    try {
-      expect((await graph()).get("service.indexer")).toHaveProperty(
-        "variables.ENVIO_ETHEREUM_RPC_URL",
-        { type: "preserve" },
-      );
-    } finally {
-      vi.unstubAllEnvs();
     }
   });
 

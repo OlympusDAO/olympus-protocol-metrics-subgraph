@@ -104,6 +104,9 @@ describe("indexer env validation", () => {
   });
 
   test("rejects malformed URLs and ports before Envio starts", () => {
+    expect(() => validateIndexerEnv({ ...validEnv, ENVIO_PG_PORT: "65536" })).toThrow(
+      "Invalid TCP port environment variable: ENVIO_PG_PORT",
+    );
     expect(() =>
       validateIndexerEnv({
         ...validEnv,

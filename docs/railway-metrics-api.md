@@ -99,9 +99,11 @@ check requires the core variables below before Envio starts.
   deployment uses the same Envio schema. Native Envio checks
   `ENVIO_PG_SCHEMA` first, then the legacy `ENVIO_PG_PUBLIC_SCHEMA`, and
   defaults to `public`.
-- Startup uses plain `envio start` and resumes compatible state from the
-  committed checkpoint. Envio exits on fatal errors. Railway can retry those
-  exits under its bounded `ON_FAILURE` policy.
+- On Railway, the indexer waits up to 10 minutes for `pg_isready` to report
+  that Postgres accepts connections. It then starts Envio and resumes compatible
+  state from the committed checkpoint. A readiness timeout or fatal Envio error
+  exits nonzero. Railway can retry those exits under its bounded `ON_FAILURE`
+  policy.
 - Required `ENVIO_PG_SSL_MODE`: set according to the Railway Postgres
   connection mode. Envio accepts `false`, `true`, `require`, `allow`, `prefer`,
   or `verify-full`; it does not accept libpq-style `disable`.
@@ -198,77 +200,15 @@ Delivery and storage failures exit nonzero. Failed delivery leaves state
 intact so the next scheduled run can retry a relevant alert. A successful
 delivery followed by a failed state write can cause a duplicate notification.
 
+### Upgrade from Envio 3.14 to 3.19
+
+Follow the [Envio storage preparation steps](../.railway/README.md#prepare-envio-319-storage)
+in the Railway rollout runbook.
+
 ### Manual indexer reset
 
-Envio exits nonzero when it refuses incompatible stored configuration or
-addresses. Startup never resets storage. Inspect the indexer logs and restore
-the compatible configuration if possible. Use this procedure only after an
-operator approves a rebuild from the configured chain start blocks.
-
-1. Verify the Railway project and environment IDs. Record the main indexer's
-   Postgres service, `ENVIO_PG_DATABASE`, `ENVIO_PG_PORT`, and effective schema.
-   Check both `ENVIO_PG_SCHEMA` and `ENVIO_PG_PUBLIC_SCHEMA` in the indexer's
-   runtime environment. Proceed only when the effective schema is `public`.
-   Perform the reset on the main `Postgres` service. The separate eRPC database
-   is outside this procedure.
-2. Stop all writers to the indexer schema, including every indexer replica,
-   and prevent automatic restarts until the reset finishes. Stop Hasura when
-   it uses this schema. Pause publisher runs until the rebuilt dataset is ready.
-3. Use the verified IDs to open a shell on the main `Postgres` service. Complete
-   normal SSH host verification during this interactive connection.
-
-   ```sh
-   railway ssh --project PROJECT_ID --environment ENVIRONMENT_ID --service Postgres
-   ```
-
-   From that shell, substitute the verified port and database name, and an
-   authorized role that can drop and recreate the schema.
-
-   ```sh
-   psql -X -v ON_ERROR_STOP=1 --host 127.0.0.1 --port VERIFIED_DB_PORT --dbname VERIFIED_DB_NAME --username VERIFIED_DB_ROLE
-   ```
-
-   Confirm the connection with `\conninfo` and
-   `SELECT current_database(), current_user;`. Check
-   `pg_stat_activity` for remaining writer sessions. Inspect all schema
-   objects and dependencies, and record the owner and grants with `\dn+ public`.
-   Stop if any unrelated objects or dependencies would be dropped. Take a
-   database backup and verify it is available for recovery.
-4. Exit the interactive session. From the repository root, run the
-   [checked-in reset script](../scripts/reset-indexer-schema.sql) with the same
-   verified IDs, database port, database name, and role. The streamed command
-   uses the service's existing `POSTGRES_PASSWORD` for its verified
-   `POSTGRES_USER` role. A different role requires separately approved noninteractive
-   authentication.
-
-   ```sh
-   railway ssh --project PROJECT_ID --environment ENVIRONMENT_ID --service Postgres -- \
-     'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -w -v ON_ERROR_STOP=1 --host 127.0.0.1 --port VERIFIED_DB_PORT --dbname VERIFIED_DB_NAME --username VERIFIED_DB_ROLE --file=-' \
-     < scripts/reset-indexer-schema.sql
-   ```
-
-   The script requires `public.envio_info` and the standard PostgreSQL
-   `public` schema owned by `pg_database_owner`, with `USAGE` granted to
-   `PUBLIC`. It also preserves a direct `USAGE` and `CREATE` grant from the
-   schema owner to the database owner when present. It checks the recreated
-   owner and grants before committing. For other owners or grants, keep the
-   services stopped and use a separately reviewed manual restore that recreates
-   the recorded owner and exact grants. Verify the grants before committing
-   that restore.
-
-5. Start Hasura if you stopped it, then redeploy the indexer normally. Envio
-   initializes the empty schema and starts indexing. Check the native
-   `/healthz` response for HTTP 200 and verify chain progress before resuming
-   downstream work.
-
-The metrics API serves the current published manifest during the rebuild. Before
-publication resumes after an explicit reset, set the publisher
-`INDEXER_DEPLOYMENT_ID` to a fresh value so it regenerates the full historical
-range. A reset on the same commit does not change that identity; retaining it
-would refresh only recent and unpublished months. The publisher waits for complete,
-fresh all-chain data and uploads the regenerated shards before switching the
-manifest. Keep the default Envio schema on Railway so every deployment uses the
-existing index database.
+Follow the [manual indexer reset procedure](../.railway/README.md#manual-indexer-reset)
+in the Railway rollout runbook.
 
 ### RPC cache service
 
