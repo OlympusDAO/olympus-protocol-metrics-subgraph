@@ -164,6 +164,8 @@ production value and declares the preview reference. It
 binds `INDEXER_METRICS_URL` to the indexer's private host and port and
 references `BUCKET`, `ENDPOINT`, `REGION`, `ACCESS_KEY_ID`, and
 `SECRET_ACCESS_KEY` from the dedicated private `monitor-state` bucket. All are required.
+The production IaC job provisions the bucket in Railway before it applies
+the monitor service.
 Startup validates these values before any requests and exits nonzero with
 a fixed diagnostic on invalid configuration. `MONITOR_NAME` is optional
 and defaults to `Indexer`. IaC supplies `Metrics`; the runtime appends Railway's

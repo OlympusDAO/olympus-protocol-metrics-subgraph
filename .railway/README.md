@@ -43,6 +43,18 @@ Use compatible staged changes for dependent service replacements. Main Postgres
 image changes require separately approved maintenance. Envio storage resets
 require the [manual reset procedure](#manual-indexer-reset).
 
+The production infrastructure job provisions each bucket marked for creation
+in its native plan before applying dependent service changes. It reuses the
+project bucket when it already exists, attaches it to the target environment
+without starting deployments, then replans. If a bucket creation remains, the
+release stops. Native apply can otherwise report success for an absent bucket
+instance. [Railway CLI issue #1346](https://github.com/railwayapp/cli/issues/1346)
+
+If a service already deployed with missing bucket credentials, deploy its
+reviewed revision again after the bucket appears in the environment. For
+`indexer-monitor`, verify that a new scheduled run completes successfully before
+accepting the recovery.
+
 ## Reconcile public domains
 
 The public HTTP policy allows only `metrics-api`, on port `8080`. The Railway

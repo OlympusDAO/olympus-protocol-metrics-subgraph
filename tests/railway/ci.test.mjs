@@ -722,6 +722,152 @@ test("native apply rechecks master before sending the saved plan", async () => {
   await assert.rejects(checkNativeApplyResult(result, { branchError: true }), /branch unavailable/);
 });
 
+test("production apply provisions planned buckets and verifies a fresh plan before deployments", async () => {
+  const create = {
+    kind: "resource.create",
+    address: "bucket.monitor-state",
+    resource: { type: "bucket", name: "monitor-state", config: { region: "sjc" } },
+  };
+  async function reconcile({
+    exists = true,
+    stillMissing = false,
+    drifted = false,
+    stale = false,
+    staged = 0,
+  } = {}) {
+    let changes = [create];
+    const calls = [];
+    const sandbox = {
+      context: { repo: { owner: "fixture", repo: "fixture" }, sha: "merged-release" },
+      github: {
+        rest: {
+          repos: {
+            async getBranch() {
+              calls.push("verify master");
+              return { data: { commit: { sha: "merged-release" } } };
+            },
+          },
+        },
+      },
+      process: {
+        env: {
+          RAILWAY_API_TOKEN: "fixture-only",
+          RUNNER_TEMP: "/fixture-private",
+          RAILWAY_PROJECT_ID: "fixture-project",
+          RAILWAY_ENVIRONMENT_ID: "fixture-environment",
+        },
+        umask() {},
+      },
+      core: { info() {} },
+      require(name) {
+        if (name === "node:fs") {
+          return {
+            readFileSync: () =>
+              JSON.stringify({
+                kind: "railway.config.plan",
+                version: 1,
+                environmentId: "fixture-environment",
+                configEtag: "reviewed-etag",
+                changeSet: { version: 1, changes },
+              }),
+          };
+        }
+        assert.equal(name, "node:child_process");
+        return {
+          spawnSync(command, args) {
+            assert.equal(command, "railway");
+            if (args[0] === "api") {
+              const input = JSON.parse(args[3]);
+              let data;
+              if (args[1].startsWith("query")) {
+                calls.push("inventory");
+                assert.deepEqual(input, { project: "fixture-project", env: "fixture-environment" });
+                data = {
+                  project: {
+                    id: "fixture-project",
+                    buckets: {
+                      edges: exists
+                        ? [{ node: { id: "fixture-bucket", name: "monitor-state" } }]
+                        : [],
+                      pageInfo: { hasNextPage: false },
+                    },
+                  },
+                  environment: {
+                    id: "fixture-environment",
+                    projectId: "fixture-project",
+                    configEtag: stale ? "changed-etag" : "reviewed-etag",
+                    unmergedChangesCount: staged,
+                    config: { buckets: {} },
+                  },
+                };
+              } else if (args[1].includes("bucketCreate")) {
+                calls.push("create bucket");
+                assert.deepEqual(input, {
+                  input: {
+                    projectId: "fixture-project",
+                    environmentId: null,
+                    name: "monitor-state",
+                  },
+                });
+                data = { bucketCreate: { id: "fixture-bucket", name: "monitor-state" } };
+              } else {
+                calls.push("attach bucket");
+                assert.match(args[1], /skipDeploys: true/);
+                assert.deepEqual(input, {
+                  env: "fixture-environment",
+                  patch: { buckets: { "fixture-bucket": { region: "sjc", isCreated: true } } },
+                });
+                data = { environmentPatchCommit: "patch-receipt" };
+              }
+              return { status: 0, stdout: JSON.stringify({ data }) };
+            }
+            calls.push(args[1]);
+            if (args[1] === "plan") {
+              changes = [];
+              if (stillMissing) changes.push(create);
+              if (drifted)
+                changes.push({ kind: "resource.update", address: "service.metrics-api" });
+              return { status: 0 };
+            }
+            return { status: 0, stdout: JSON.stringify({ status: "applied", changes: [] }) };
+          },
+        };
+      },
+    };
+    const apply = releaseModule(sandbox).apply(sandbox);
+    if (stillMissing) {
+      await assert.rejects(apply, /still plans bucket creation/);
+      assert(!calls.includes("apply"));
+    } else if (drifted) {
+      await assert.rejects(apply, /changed outside bucket creation/);
+      assert(!calls.includes("apply"));
+    } else if (staged) {
+      await assert.rejects(apply, /staged changes/);
+      assert.deepEqual(calls, ["verify master", "inventory"]);
+    } else if (stale) {
+      await assert.rejects(apply, /stale environment ETag/);
+      assert.deepEqual(calls, ["verify master", "inventory"]);
+    } else {
+      await apply;
+      assert.deepEqual(calls, [
+        "verify master",
+        "inventory",
+        ...(exists ? [] : ["create bucket"]),
+        "attach bucket",
+        "plan",
+        "verify master",
+        "apply",
+      ]);
+    }
+  }
+  await reconcile();
+  await reconcile({ exists: false });
+  await reconcile({ stillMissing: true });
+  await reconcile({ drifted: true });
+  await reconcile({ stale: true });
+  await reconcile({ staged: 1 });
+});
+
 test("native CI apply requires applied/noop result and every change, never exit zero or raw output", async () => {
   await checkNativeApplyResult({
     status: "applied",

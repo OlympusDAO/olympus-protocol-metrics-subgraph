@@ -1,3 +1,139 @@
+function readSavedPlan() {
+  try {
+    return JSON.parse(
+      require("node:fs").readFileSync(`${process.env.RUNNER_TEMP}/railway-plan.json`, "utf8"),
+    );
+  } catch {
+    throw new Error("Native Railway plan could not be read; raw output withheld.");
+  }
+}
+
+function plannedBucketCreates(plan) {
+  if (!Array.isArray(plan?.changeSet?.changes))
+    throw new Error("Unsupported saved plan change set; refusing automatic production apply.");
+  return plan.changeSet.changes.filter(
+    (change) =>
+      change?.kind === "resource.create" &&
+      typeof change.address === "string" &&
+      change.address.startsWith("bucket."),
+  );
+}
+
+function bucketApi(query, variables) {
+  const response = require("node:child_process").spawnSync(
+    "railway",
+    ["api", query, "--variables", JSON.stringify(variables), "--compact"],
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30000,
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
+  try {
+    if (response.error || response.status !== 0) throw new Error("Railway API rejected request");
+    const result = JSON.parse(response.stdout);
+    if (result.errors?.length || !result.data) throw new Error("Railway API response incomplete");
+    return result.data;
+  } catch {
+    throw new Error("Railway bucket provisioning request failed; raw output withheld.");
+  }
+}
+
+function provisionPlannedBuckets(plan, creates) {
+  const project = process.env.RAILWAY_PROJECT_ID;
+  const env = process.env.RAILWAY_ENVIRONMENT_ID;
+  if (!project || !env || plan.environmentId !== env || !plan.configEtag)
+    throw new Error(
+      "Bucket provisioning requires a saved plan and ETag for the explicit target environment.",
+    );
+  const desired = creates.map(({ address, resource }) => {
+    const name = resource?.name;
+    const region = resource?.config?.region;
+    if (
+      resource?.type !== "bucket" ||
+      typeof name !== "string" ||
+      !name.trim() ||
+      address !== `bucket.${name}` ||
+      !["sjc", "iad", "ams", "sin"].includes(region)
+    )
+      throw new Error("Saved plan contains an invalid bucket creation.");
+    return { name, region };
+  });
+  const snapshot = bucketApi(
+    `query($project: String!, $env: String!) {
+      project(id: $project) { id buckets(first: 100) {
+        edges { node { id name deletedAt } } pageInfo { hasNextPage }
+      } }
+      environment(id: $env) {
+        id projectId configEtag unmergedChangesCount config(decryptVariables: false)
+      }
+    }`,
+    { project, env },
+  );
+  const { environment } = snapshot;
+  const catalog = snapshot.project?.buckets;
+  let config = environment?.config;
+  if (typeof config === "string") {
+    try {
+      config = JSON.parse(config);
+    } catch {
+      throw new Error("Railway bucket inventory returned invalid environment config.");
+    }
+  }
+  if (
+    snapshot.project?.id !== project ||
+    environment?.id !== env ||
+    environment.projectId !== project ||
+    (environment.unmergedChangesCount ?? 0) !== 0 ||
+    !config ||
+    typeof config !== "object" ||
+    Array.isArray(config) ||
+    !Array.isArray(catalog?.edges) ||
+    catalog.pageInfo?.hasNextPage !== false
+  )
+    throw new Error(
+      "Cannot verify the target bucket inventory or the environment has staged changes.",
+    );
+  if (environment.configEtag !== plan.configEtag)
+    throw new Error("Railway bucket plan has a stale environment ETag; refusing to provision.");
+
+  const patch = Object.create(null);
+  for (const { name, region } of desired) {
+    const matches = catalog.edges
+      .map(({ node }) => node)
+      .filter((node) => node?.name === name && !node.deletedAt);
+    if (matches.length > 1) throw new Error("Railway returned ambiguous project bucket names.");
+    const bucket =
+      matches[0] ??
+      bucketApi(
+        `mutation($input: BucketCreateInput!) { bucketCreate(input: $input) { id name } }`,
+        { input: { projectId: project, environmentId: null, name } },
+      ).bucketCreate;
+    if (typeof bucket?.id !== "string" || !bucket.id.trim() || bucket.name !== name)
+      throw new Error("Railway did not identify the planned bucket.");
+
+    const current = config.buckets?.[bucket.id];
+    if (current && !current.isDeleted) {
+      if (current.region !== region)
+        throw new Error("The existing environment bucket has a different region from the plan.");
+      continue;
+    }
+    patch[bucket.id] = { region, isCreated: true };
+  }
+  if (Object.keys(patch).length) {
+    const committed = bucketApi(
+      `mutation($env: String!, $patch: EnvironmentConfig!) {
+        environmentPatchCommit(environmentId: $env, patch: $patch, skipDeploys: true,
+          commitMessage: "Provision buckets declared in Railway IaC")
+      }`,
+      { env, patch: { buckets: patch } },
+    );
+    if (!committed.environmentPatchCommit)
+      throw new Error("Railway did not commit the bucket instances.");
+  }
+}
+
 module.exports = {
   async waitForExternalChecks({ github, context, core }) {
     const { data: currentRun } = await github.rest.actions.getWorkflowRun({
@@ -123,14 +259,7 @@ module.exports = {
     core.info("Fresh native production plan saved privately for this release.");
   },
   async verify({ github, context }) {
-    let plan;
-    try {
-      plan = JSON.parse(
-        require("node:fs").readFileSync(`${process.env.RUNNER_TEMP}/railway-plan.json`, "utf8"),
-      );
-    } catch {
-      throw new Error("Native Railway plan could not be read; raw output withheld.");
-    }
+    const plan = readSavedPlan();
     // Native apply binds environment/sourceTree/ETag/hash to this saved plan.
     // CLI 5.75 source updates can redeploy a database despite severity=safe.
     // Main image transitions require the separately approved fresh-data release.
@@ -176,6 +305,28 @@ module.exports = {
     });
     if (branch.commit.sha !== context.sha)
       throw new Error("Production branch advanced; refusing an outdated queued apply.");
+    let savedPlan = readSavedPlan();
+    const buckets = plannedBucketCreates(savedPlan);
+    if (buckets.length) {
+      const otherChanges = savedPlan.changeSet.changes.filter(
+        (change) => !buckets.includes(change),
+      );
+      // Native apply can create the project bucket without its environment instance.
+      provisionPlannedBuckets(savedPlan, buckets);
+      await module.exports.plan({ core });
+      await module.exports.verify({ github, context });
+      savedPlan = readSavedPlan();
+      if (plannedBucketCreates(savedPlan).length)
+        throw new Error(
+          "Railway still plans bucket creation; refusing to deploy dependent services.",
+        );
+      if (
+        JSON.stringify(otherChanges.map((change) => JSON.stringify(change)).sort()) !==
+        JSON.stringify(savedPlan.changeSet.changes.map((change) => JSON.stringify(change)).sort())
+      )
+        throw new Error("Railway plan changed outside bucket creation; refusing automatic apply.");
+      core.info("Declared bucket instances verified before applying dependent services.");
+    }
     // Native 5.75 saved-plan apply can exit zero on failed/partial results.
     // Keep both streams private: outputs/diagnostics can contain secrets.
     const applied = require("node:child_process").spawnSync(
@@ -217,19 +368,7 @@ module.exports = {
       );
     }
     if (result.status === "noop") {
-      let savedPlan;
-      try {
-        savedPlan = JSON.parse(
-          require("node:fs").readFileSync(`${process.env.RUNNER_TEMP}/railway-plan.json`, "utf8"),
-        );
-      } catch {
-        throw new Error("Native Railway plan could not be read; raw output withheld.");
-      }
-      if (
-        result.changes.length !== 0 ||
-        !Array.isArray(savedPlan?.changeSet?.changes) ||
-        savedPlan.changeSet.changes.length !== 0
-      )
+      if (result.changes.length !== 0 || savedPlan.changeSet.changes.length !== 0)
         throw new Error("Native Railway no-op requires an empty saved plan and empty result.");
     }
     core.info(
