@@ -214,7 +214,6 @@ test("copied production settings use the runtime environment for webhook and lab
     RAILWAY_ENVIRONMENT_NAME: undefined,
   });
   assert.deepEqual(remote.calls, []);
-  const { DISCORD_WEBHOOK_URL_PREVIEW: _, ...withoutPreview } = configured;
   for (const value of [
     undefined,
     "",
@@ -228,7 +227,7 @@ test("copied production settings use the runtime environment for webhook and lab
         ? "Invalid indexer monitor configuration."
         : "Missing or blank environment variables: DISCORD_WEBHOOK_URL_PREVIEW.",
       {
-        ...withoutPreview,
+        ...configured,
         DISCORD_WEBHOOK_URL_PREVIEW: value,
         RAILWAY_ENVIRONMENT_NAME: "protocol-indexer-pr-42",
       },
