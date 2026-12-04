@@ -31,27 +31,43 @@ function httpUrl(value: string) {
   return url;
 }
 
+class MissingEnvironmentVariables extends Error {}
+
 function configuration(env: NodeJS.ProcessEnv) {
+  const missing: string[] = [];
   const required = (name: string) => {
-    const value = env[name]?.trim();
-    if (!value) throw new Error(`Missing or blank ${name}.`);
+    const value = env[name]?.trim() ?? "";
+    if (!value) missing.push(name);
     return value;
   };
   const environment = env.RAILWAY_ENVIRONMENT_NAME;
-  if (environment !== undefined && !environment.trim())
-    throw new Error("RAILWAY_ENVIRONMENT_NAME must not be blank.");
-  const runtimeId =
-    env.RAILWAY_ENVIRONMENT_ID === undefined ? undefined : required("RAILWAY_ENVIRONMENT_ID");
-  if (runtimeId !== undefined && environment === undefined)
-    throw new Error("RAILWAY_ENVIRONMENT_NAME is required when RAILWAY_ENVIRONMENT_ID is set.");
+  const runtimeId = env.RAILWAY_ENVIRONMENT_ID;
+  const railway = environment !== undefined || runtimeId !== undefined;
+  const canSelectWebhook = !railway || required("RAILWAY_ENVIRONMENT_NAME") !== "";
+  if (runtimeId !== undefined) required("RAILWAY_ENVIRONMENT_ID");
   const preview = environment !== undefined && environment !== "production";
   const project = env.MONITOR_NAME === undefined ? "Indexer" : required("MONITOR_NAME");
+  const webhook = canSelectWebhook
+    ? required(preview ? "DISCORD_WEBHOOK_URL_PREVIEW" : "DISCORD_WEBHOOK_URL")
+    : "";
+  const metricsUrl = required("INDEXER_METRICS_URL");
+  const bucket = required("BUCKET");
+  const endpoint = required("ENDPOINT");
+  const region = required("REGION");
+  const credentials = {
+    accessKeyId: required("ACCESS_KEY_ID"),
+    secretAccessKey: required("SECRET_ACCESS_KEY"),
+  };
+  if (missing.length > 0) {
+    throw new MissingEnvironmentVariables(
+      `Missing or blank environment variables: ${missing.join(", ")}.`,
+    );
+  }
+
   const name = preview ? `${project} / ${environment}` : project;
   if (name.length > 1024)
     throw new Error("The monitor project/environment label must fit within 1024 characters.");
-  const webhookUrl = httpUrl(
-    required(preview ? "DISCORD_WEBHOOK_URL_PREVIEW" : "DISCORD_WEBHOOK_URL"),
-  );
+  const webhookUrl = httpUrl(webhook);
   webhookUrl.searchParams.set("wait", "true");
   const cooldown = env.MONITOR_COOLDOWN_MINUTES ?? "60";
   const minutes = Number(cooldown);
@@ -67,17 +83,14 @@ function configuration(env: NodeJS.ProcessEnv) {
     );
   }
   return {
-    metricsUrl: httpUrl(required("INDEXER_METRICS_URL")).href,
+    metricsUrl: httpUrl(metricsUrl).href,
     webhookUrl: webhookUrl.href,
     name,
     cooldownMs,
-    bucket: required("BUCKET"),
-    endpoint: httpUrl(required("ENDPOINT")).href,
-    region: required("REGION"),
-    credentials: {
-      accessKeyId: required("ACCESS_KEY_ID"),
-      secretAccessKey: required("SECRET_ACCESS_KEY"),
-    },
+    bucket,
+    endpoint: httpUrl(endpoint).href,
+    region,
+    credentials,
   };
 }
 
@@ -145,8 +158,12 @@ async function main() {
   let settings: ReturnType<typeof configuration>;
   try {
     settings = configuration(process.env);
-  } catch {
-    fail("Invalid indexer monitor configuration.");
+  } catch (error) {
+    fail(
+      error instanceof MissingEnvironmentVariables
+        ? error.message
+        : "Invalid indexer monitor configuration.",
+    );
     return;
   }
 

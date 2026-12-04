@@ -166,9 +166,10 @@ references `BUCKET`, `ENDPOINT`, `REGION`, `ACCESS_KEY_ID`, and
 `SECRET_ACCESS_KEY` from the dedicated private `monitor-state` bucket. All are required.
 The production IaC job provisions the bucket in Railway before it applies
 the monitor service.
-Startup validates these values before any requests and exits nonzero with
-a fixed diagnostic on invalid configuration. `MONITOR_NAME` is optional
-and defaults to `Indexer`. IaC supplies `Metrics`; the runtime appends Railway's
+Startup validates these values before any requests. It lists missing or blank
+variable names and exits nonzero. Invalid values get a fixed diagnostic.
+`MONITOR_NAME` is optional and defaults to `Indexer`. IaC supplies `Metrics`,
+and the runtime appends Railway's
 actual environment name outside production. The supplied
 project/environment label must fit within 1024 characters. The supplied
 `RAILWAY_ENVIRONMENT_NAME` must not be blank. Outside Railway it is optional;

@@ -208,7 +208,7 @@ test("copied production settings use the runtime environment for webhook and lab
     ["POST /preview-webhook"],
   );
   remote.calls = [];
-  await run(t, remote, "Invalid indexer monitor configuration.", {
+  await run(t, remote, "Missing or blank environment variables: RAILWAY_ENVIRONMENT_NAME.", {
     ...configured,
     RAILWAY_ENVIRONMENT_ID: "fixture-preview",
     RAILWAY_ENVIRONMENT_NAME: undefined,
@@ -221,11 +221,18 @@ test("copied production settings use the runtime environment for webhook and lab
     "file:///fixture-secret",
     "http://user:fixture-secret@127.0.0.1/",
   ]) {
-    await run(t, remote, "Invalid indexer monitor configuration.", {
-      ...withoutPreview,
-      DISCORD_WEBHOOK_URL_PREVIEW: value,
-      RAILWAY_ENVIRONMENT_NAME: "protocol-indexer-pr-42",
-    });
+    await run(
+      t,
+      remote,
+      value
+        ? "Invalid indexer monitor configuration."
+        : "Missing or blank environment variables: DISCORD_WEBHOOK_URL_PREVIEW.",
+      {
+        ...withoutPreview,
+        DISCORD_WEBHOOK_URL_PREVIEW: value,
+        RAILWAY_ENVIRONMENT_NAME: "protocol-indexer-pr-42",
+      },
+    );
     assert.deepEqual(remote.calls, []);
   }
 });
@@ -234,17 +241,45 @@ test("missing and invalid configuration exit before any requests", async (t) => 
   const remote = await fixture(t);
   for (const name of Object.keys(remote.env).filter((name) => name !== "MONITOR_NAME")) {
     const { [name]: _, ...incomplete } = remote.env;
-    const { stdout } = await run(t, remote, "Invalid indexer monitor configuration.", incomplete);
+    const { stdout } = await run(
+      t,
+      remote,
+      `Missing or blank environment variables: ${name}.`,
+      incomplete,
+    );
+    assert.equal(stdout, "");
+  }
+  const { stdout } = await run(
+    t,
+    remote,
+    "Missing or blank environment variables: BUCKET, ENDPOINT, REGION, ACCESS_KEY_ID, SECRET_ACCESS_KEY.",
+    {
+      ...remote.env,
+      BUCKET: undefined,
+      ENDPOINT: "",
+      REGION: undefined,
+      ACCESS_KEY_ID: " ",
+      SECRET_ACCESS_KEY: undefined,
+    },
+  );
+  assert.equal(stdout, "");
+  for (const name of [
+    "SECRET_ACCESS_KEY",
+    "MONITOR_NAME",
+    "RAILWAY_ENVIRONMENT_NAME",
+    "RAILWAY_ENVIRONMENT_ID",
+  ]) {
+    const { stdout } = await run(t, remote, `Missing or blank environment variables: ${name}.`, {
+      ...remote.env,
+      [name]: " ",
+      ...(name === "RAILWAY_ENVIRONMENT_ID" ? { RAILWAY_ENVIRONMENT_NAME: "production" } : {}),
+    });
     assert.equal(stdout, "");
   }
   for (const [name, value] of [
     ["INDEXER_METRICS_URL", "file:///fixture-secret"],
     ["DISCORD_WEBHOOK_URL", "http://user:fixture-secret@127.0.0.1/"],
     ["ENDPOINT", "not a URL with fixture-secret"],
-    ["SECRET_ACCESS_KEY", " "],
-    ["MONITOR_NAME", " "],
-    ["RAILWAY_ENVIRONMENT_NAME", " "],
-    ["RAILWAY_ENVIRONMENT_ID", " "],
     ["MONITOR_COOLDOWN_MINUTES", ""],
     ["MONITOR_COOLDOWN_MINUTES", " "],
     ["MONITOR_COOLDOWN_MINUTES", "0"],
