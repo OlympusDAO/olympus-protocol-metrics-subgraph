@@ -158,10 +158,10 @@ dedicated Alpine-based image. Each invocation reads state, probes the native
 the endpoint is reachable, including during backfill. The job measures
 reachability only and never resets the indexer.
 
-Before deploying, configure the production service's `DISCORD_WEBHOOK_URL` and
-shared `DISCORD_WEBHOOK_URL_PREVIEW` for other environments. IaC preserves the
-production value and declares the preview reference. It
-binds `INDEXER_METRICS_URL` to the indexer's private host and port and
+Before deploying, configure the shared `DISCORD_WEBHOOK_URL` in production and
+the shared `DISCORD_WEBHOOK_URL_PREVIEW` in other environments. IaC references
+the production webhook only in production. It binds `INDEXER_METRICS_URL` to
+the indexer's private host and port and
 references `BUCKET`, `ENDPOINT`, `REGION`, `ACCESS_KEY_ID`, and
 `SECRET_ACCESS_KEY` from the dedicated private `monitor-state` bucket. All are required.
 The production IaC job provisions the bucket in Railway before it applies

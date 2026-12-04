@@ -267,7 +267,7 @@ export default defineRailway((ctx) => {
     },
     env: {
       INDEXER_METRICS_URL: `http://\${{indexer.RAILWAY_PRIVATE_DOMAIN}}:\${{indexer.PORT}}/metrics`,
-      DISCORD_WEBHOOK_URL: preserve(),
+      DISCORD_WEBHOOK_URL: production ? ctx.shared.DISCORD_WEBHOOK_URL : preserve(),
       DISCORD_WEBHOOK_URL_PREVIEW: ctx.shared.DISCORD_WEBHOOK_URL_PREVIEW,
       MONITOR_NAME: "Metrics",
       MONITOR_COOLDOWN_MINUTES: preserve(),

@@ -233,7 +233,10 @@ describe("Railway config-as-code", () => {
         },
       });
       expect(monitor).toHaveProperty("variables", {
-        DISCORD_WEBHOOK_URL: { type: "preserve" },
+        DISCORD_WEBHOOK_URL:
+          environment === "production"
+            ? { type: "sharedReference", name: "DISCORD_WEBHOOK_URL" }
+            : { type: "preserve" },
         DISCORD_WEBHOOK_URL_PREVIEW: {
           type: "sharedReference",
           name: "DISCORD_WEBHOOK_URL_PREVIEW",
