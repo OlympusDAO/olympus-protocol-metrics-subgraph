@@ -158,11 +158,11 @@ dedicated Alpine-based image. Each invocation reads state, probes the native
 the endpoint is reachable, including during backfill. The job measures
 reachability only and never resets the indexer.
 
-Before deploying, configure the shared `DISCORD_WEBHOOK_URL` in production and
-the shared `DISCORD_WEBHOOK_URL_PREVIEW` in other environments. IaC references
-the production webhook only in production. It binds `INDEXER_METRICS_URL` to
-the indexer's private host and port and
-references `BUCKET`, `ENDPOINT`, `REGION`, `ACCESS_KEY_ID`, and
+Before deploying, set and seal the shared `DISCORD_WEBHOOK_URL` in production.
+Set `DISCORD_WEBHOOK_URL_PREVIEW` as a separate shared variable for preview
+environments. IaC references the production webhook only in production. It
+binds `INDEXER_METRICS_URL` to the indexer's private host and port and references
+`BUCKET`, `ENDPOINT`, `REGION`, `ACCESS_KEY_ID`, and
 `SECRET_ACCESS_KEY` from the dedicated private `monitor-state` bucket. All are required.
 The production IaC job provisions the bucket in Railway before it applies
 the monitor service.
@@ -180,15 +180,10 @@ and requires a name; it does not select the Discord destination.
 `MONITOR_COOLDOWN_MINUTES` is optional and defaults to `60`. When set, use
 a positive whole number that can be represented safely in milliseconds.
 
-Configure the production service value and preview reference once in the base environment.
-Automatic PR deployments copy the preview reference and select it at startup;
-no plan or apply is required for each PR. Only the selected webhook is required,
-and missing preview configuration fails without a production fallback. Seal the
-production service value to keep it out of preview copies. Replace any existing
-shared production reference with the service-level secret before sealing, and
-review the old shared secret separately; `preserve()` does not migrate an alias.
-See [Railway's sealed-variable rules](https://docs.railway.com/variables#sealed-variables).
-Source changes do not perform or verify live secret setup or sealing.
+Automatic PR deployments inherit the preview reference from the base environment
+and select it at startup. The monitor exits if the selected webhook is missing.
+Railway excludes the sealed production value from PR environments and
+environment copies. See [Railway's sealed-variable rules](https://docs.railway.com/variables#sealed-variables).
 
 The job persists state at `indexer-monitor/state.json`, separately from
 snapshot keys. A successful Discord error notification starts the configured
