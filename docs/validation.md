@@ -41,7 +41,7 @@ touch existing volumes or developer caches. The API/publisher round trip uses
 a bounded local HTTP S3 fixture; it does not certify a provider's IAM enforcement.
 The isolated PostgreSQL compatibility test starts the previous template on a
 fresh named volume, then checks the candidate on that same volume. It verifies
-cluster identity, nonempty data, TLS certificate, PGDATA and restart persistence.
+cluster identity, nonempty data, TLS connections, PGDATA and restart persistence.
 The old image is an isolated comparison input in `.railway/images.json`, not a
 shipped release image. Integration pulls the current Railway PostgreSQL 18 tag,
 the pinned local Alpine 18.6 image and the historical comparison image. It

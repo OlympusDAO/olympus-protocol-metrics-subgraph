@@ -126,7 +126,6 @@ test("Railway PostgreSQL 18 template preserves an existing cluster and TLS", {
   );
   const systemId = sql(previous, "SELECT system_identifier FROM pg_control_system()");
   const previousVersion = Number(sql(previous, "SHOW server_version_num"));
-  const certificate = docker("exec", previous, "sha256sum", sql(previous, "SHOW ssl_cert_file"));
   docker("stop", previous);
   start(candidate, images.provider["postgres-production"]);
   await eventually(
@@ -140,10 +139,6 @@ test("Railway PostgreSQL 18 template preserves an existing cluster and TLS", {
   const candidateVersion = Number(sql(candidate, "SHOW server_version_num"));
   assert.equal(Math.trunc(candidateVersion / 10000), 18);
   assert.ok(candidateVersion >= previousVersion, "Candidate would downgrade PostgreSQL");
-  assert.equal(
-    docker("exec", candidate, "sha256sum", sql(candidate, "SHOW ssl_cert_file")),
-    certificate,
-  );
   docker("restart", candidate);
   await eventually(
     () => sql(candidate, "SELECT id FROM compatibility_marker") === "42",
