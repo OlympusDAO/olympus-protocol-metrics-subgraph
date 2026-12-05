@@ -1,0 +1,11 @@
+--- a/erpc/http_server.go
++++ b/erpc/http_server.go
+@@ -290,4 +290,8 @@
+ 	handleRequest := func(httpCtx context.Context, r *http.Request, w http.ResponseWriter, writeFatalError func(ctx context.Context, statusCode int, body error)) {
++		if r.Method == http.MethodGet && r.URL.Path == "/release-health" {
++			s.handleReleaseHealth(w)
++			return
++		}
+ 		startedAt := time.Now()
+ 		encoder := common.SonicCfg.NewEncoder(w)
+ 		encoder.SetEscapeHTML(false)

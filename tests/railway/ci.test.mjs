@@ -139,7 +139,7 @@ test("production release checks out the exact push revision before read-only gat
   assert(!apply.includes("actions/upload-artifact@"));
   assert(!apply.includes("actions/download-artifact@"));
   assert(!workflow.includes("secrets.RAILWAY_TOKEN"));
-  assert.equal((workflow.match(/secrets.RAILWAY_DEPLOY_TOKEN/g) ?? []).length, 2);
+  assert.equal((workflow.match(/secrets.RAILWAY_DEPLOY_TOKEN/g) ?? []).length, 4);
   assert.match(apply, /steps:\n {6}- name: Checkout merged configuration\n/);
   const checkout = apply
     .split("- name: Checkout merged configuration")[1]
@@ -170,6 +170,8 @@ test("production release checks out the exact push revision before read-only gat
   const dependentSteps = [
     "Wait for external checks",
     "Bootstrap",
+    "Apply base infrastructure",
+    "Deploy and verify RPC cache",
     "Plan production changes",
     "Verify production plan target",
     "Apply reviewed production plan",
@@ -193,9 +195,11 @@ test("production release checks out the exact push revision before read-only gat
   for (const step of steps) assert.equal(step["continue-on-error"] ?? false, false);
   for (const [name, method, args] of [
     ["Wait for external checks", "waitForExternalChecks", "{ github, context, core }"],
+    ["Apply base infrastructure", "deployBase", "{ github, context, core }"],
+    ["Deploy and verify RPC cache", "deployCache", "{ github, context, core }"],
     ["Plan production changes", "plan", "{ core }"],
     ["Verify production plan target", "verify", "{ github, context }"],
-    ["Apply reviewed production plan", "apply", "{ github, context, core }"],
+    ["Apply reviewed production plan", "deployPlan", "{ github, context, core }"],
   ])
     assert.equal(
       steps.find((step) => step.name === name).with.script.trim(),
@@ -207,6 +211,11 @@ test("production release checks out the exact push revision before read-only gat
       `steps.${eligibility.id}.outputs.relevant == 'true'`,
       name,
     );
+  assert.equal(
+    steps.find((step) => step.name === "Apply reviewed production plan").env
+      .RAILWAY_CACHE_DEPLOYMENT_ID,
+    `\${{ steps.cache.outputs.deployment-id }}`,
+  );
   assert.match(apply, /group: railway-infrastructure-production/);
   assert(
     workflow.indexOf("- name: Wait for external checks") <
@@ -589,18 +598,185 @@ test("production apply rejects an older queued release after master advances", a
   );
 });
 
+function cacheSnapshot(project, env, deploymentId, healthcheckPath = "/release-health") {
+  return {
+    environment: {
+      id: env,
+      projectId: project,
+      serviceInstances: {
+        pageInfo: { hasNextPage: false },
+        edges: [
+          {
+            node: {
+              serviceName: "rpc-cache",
+              serviceId: "fixture-cache",
+              healthcheckPath,
+              activeDeployments: [{ id: deploymentId, status: "SUCCESS" }],
+            },
+          },
+        ],
+      },
+    },
+  };
+}
+
+test("the release admits only the healthy deployment from the exact cache source upload", async () => {
+  async function deploy({
+    status = "SUCCESS",
+    healthcheckPath,
+    environmentId = "fixture-env",
+    unavailable = false,
+    activeUnavailable = false,
+  } = {}) {
+    const calls = [];
+    let polled = false;
+    const sandbox = {
+      context: { repo: {}, sha: "exact-merge" },
+      github: {
+        rest: { repos: { getBranch: async () => ({ data: { commit: { sha: "exact-merge" } } }) } },
+      },
+      process: {
+        env: {
+          RUNNER_TEMP: "/test",
+          RAILWAY_PROJECT_ID: "fixture-project",
+          RAILWAY_ENVIRONMENT_ID: "fixture-env",
+        },
+        umask() {},
+      },
+      setTimeout(resolve) {
+        resolve();
+      },
+      core: {
+        info() {},
+        setOutput(key, value) {
+          calls.push([key, value]);
+        },
+      },
+      require(name) {
+        if (name === "node:fs")
+          return { mkdirSync() {}, mkdtempSync: () => "/test/cache", rmSync() {} };
+        assert.equal(name, "node:child_process");
+        return {
+          spawnSync(command, args) {
+            if (command === "git") {
+              assert.deepEqual(
+                [...args],
+                ["archive", "--format=tar", "--output=/test/cache/source.tar", "exact-merge"],
+              );
+              return { status: 0 };
+            }
+            if (command === "tar") return { status: 0 };
+            assert.equal(command, "railway");
+            if (args[0] === "up") {
+              assert.deepEqual(
+                [...args],
+                [
+                  "up",
+                  "/test/cache/source",
+                  "--path-as-root",
+                  "--detach",
+                  "--json",
+                  "--project",
+                  "fixture-project",
+                  "--environment",
+                  "fixture-env",
+                  "--service",
+                  "fixture-cache",
+                ],
+              );
+              return { status: 0, stdout: JSON.stringify({ deploymentId: "uploaded-cache" }) };
+            }
+            assert.equal(args[0], "api");
+            if (unavailable && args[1].includes("deployment(id:")) {
+              unavailable = false;
+              return { status: 1 };
+            }
+            if (activeUnavailable && polled && !args[1].includes("deployment(id:")) {
+              activeUnavailable = false;
+              return { status: 1 };
+            }
+            const data = args[1].includes("deployment(id:")
+              ? {
+                  deployment: {
+                    id: "uploaded-cache",
+                    status,
+                    environmentId,
+                    serviceId: "fixture-cache",
+                  },
+                }
+              : cacheSnapshot(
+                  "fixture-project",
+                  "fixture-env",
+                  polled ? "uploaded-cache" : "old-cache",
+                  healthcheckPath,
+                );
+            if (data.deployment) polled = true;
+            return { status: 0, stdout: JSON.stringify({ data }) };
+          },
+        };
+      },
+    };
+    await releaseModule(sandbox).deployCache(sandbox);
+    return calls;
+  }
+  assert.deepEqual(await deploy(), [["deployment-id", "uploaded-cache"]]);
+  assert.deepEqual(await deploy({ unavailable: true }), [["deployment-id", "uploaded-cache"]]);
+  assert.deepEqual(await deploy({ activeUnavailable: true }), [
+    ["deployment-id", "uploaded-cache"],
+  ]);
+  await assert.rejects(deploy({ healthcheckPath: "/healthcheck" }), /did not configure/);
+  await assert.rejects(deploy({ status: "FAILED" }), /application changes were withheld/);
+  await assert.rejects(deploy({ environmentId: "wrong-env" }), /deployment identity/);
+});
+
+test("base apply stops before planning while an earlier owner controls its resources", async () => {
+  for (const [owner, expected] of [
+    ["*", /Whole-project IaC ownership requires migration/],
+    ["rpc-cache-bootstrap", /Transfer existing cache bootstrap ownership/],
+  ]) {
+    const sandbox = {
+      process: { env: { RAILWAY_ENVIRONMENT_ID: "fixture-env" } },
+      context: { repo: {}, sha: "exact-merge" },
+      github: {
+        rest: { repos: { getBranch: async () => ({ data: { commit: { sha: "exact-merge" } } }) } },
+      },
+      require(name) {
+        assert.equal(name, "node:child_process");
+        return {
+          spawnSync(command, args) {
+            assert.equal(command, "railway");
+            assert.deepEqual([...args], ["config", "partials", "list", "--json"]);
+            return {
+              status: 0,
+              stdout: JSON.stringify({
+                ok: true,
+                environmentId: "fixture-env",
+                iacPartials: { "service.rpc-cache": owner },
+              }),
+            };
+          },
+        };
+      },
+    };
+    await assert.rejects(releaseModule(sandbox).deployBase(sandbox), expected);
+  }
+});
+
 async function checkNativeApplyResult(result, options = {}) {
   const {
     exitCode = 0,
     raw,
     savedPlan = JSON.stringify({ changeSet: { changes: [] } }),
     error,
-    operation = "apply",
+    operation = "deployPlan",
     branchHead = "merged-release",
     branchError = false,
     token = "fixture-only",
     project,
     environment,
+    activeCache = "verified-cache",
+    activeUnavailable = false,
+    advanceAfterCache = false,
   } = {
     project: "fixture-project-id",
     environment: "fixture-production-id",
@@ -608,11 +784,12 @@ async function checkNativeApplyResult(result, options = {}) {
   };
   assert(
     workflow.includes(
-      `await require("./scripts/railway-release.cjs").${operation}({ ${operation === "apply" ? "github, context, core" : "core"} });`,
+      `await require("./scripts/railway-release.cjs").${operation}({ ${operation === "deployPlan" ? "github, context, core" : "core"} });`,
     ),
     "CI must invoke the extracted native command with private output",
   );
   let branchChecked = false;
+  let cacheChecked = false;
   let privateUmask = false;
   const privateMarker = "fixture-private-output-do-not-log";
   const logs = [];
@@ -629,7 +806,8 @@ async function checkNativeApplyResult(result, options = {}) {
               );
               if (branchError) throw new Error("fixture branch unavailable");
               branchChecked = true;
-              return { data: { commit: { sha: branchHead } } };
+              const sha = advanceAfterCache && cacheChecked ? "newer-release" : branchHead;
+              return { data: { commit: { sha } } };
             },
           },
         },
@@ -640,6 +818,7 @@ async function checkNativeApplyResult(result, options = {}) {
           RUNNER_TEMP: "/fixture-private",
           RAILWAY_PROJECT_ID: project,
           RAILWAY_ENVIRONMENT_ID: environment,
+          RAILWAY_CACHE_DEPLOYMENT_ID: "verified-cache",
         },
         umask(mode) {
           assert.equal(mode, 0o077);
@@ -650,6 +829,9 @@ async function checkNativeApplyResult(result, options = {}) {
         info(message) {
           logs.push(message);
         },
+      },
+      setTimeout(resolve) {
+        resolve();
       },
       require(name) {
         if (name === "node:fs")
@@ -664,7 +846,18 @@ async function checkNativeApplyResult(result, options = {}) {
         return {
           spawnSync(command, args, options) {
             assert.equal(command, "railway");
-            if (operation === "apply") {
+            if (args[0] === "api") {
+              if (activeUnavailable && !cacheChecked) {
+                cacheChecked = true;
+                return { status: 1 };
+              }
+              cacheChecked = true;
+              return {
+                status: 0,
+                stdout: JSON.stringify({ data: cacheSnapshot(project, environment, activeCache) }),
+              };
+            }
+            if (operation === "deployPlan") {
               assert(branchChecked, "master must be checked before native apply");
               assert.equal(branchHead, "merged-release");
             }
@@ -673,7 +866,7 @@ async function checkNativeApplyResult(result, options = {}) {
             assert.equal(
               JSON.stringify(args),
               JSON.stringify(
-                operation === "apply"
+                operation === "deployPlan"
                   ? [
                       "config",
                       "apply",
@@ -718,8 +911,14 @@ async function checkNativeApplyResult(result, options = {}) {
 test("native apply rechecks master before sending the saved plan", async () => {
   const result = { status: "applied", changes: [] };
   await checkNativeApplyResult(result);
+  await checkNativeApplyResult(result, { activeUnavailable: true });
   await assert.rejects(checkNativeApplyResult(result, { branchHead: "newer-release" }), /advanced/);
+  await assert.rejects(checkNativeApplyResult(result, { advanceAfterCache: true }), /advanced/);
   await assert.rejects(checkNativeApplyResult(result, { branchError: true }), /branch unavailable/);
+  await assert.rejects(
+    checkNativeApplyResult(result, { activeCache: "older-cache" }),
+    /no longer active/,
+  );
 });
 
 test("production apply provisions planned buckets and verifies a fresh plan before deployments", async () => {
@@ -841,7 +1040,7 @@ test("production apply provisions planned buckets and verifies a fresh plan befo
         };
       },
     };
-    const apply = releaseModule(sandbox).apply(sandbox);
+    const apply = releaseModule(sandbox).deployPlan({ ...sandbox, base: true });
     if (stillMissing) {
       await assert.rejects(apply, /still plans bucket creation/);
       assert(!calls.includes("apply"));
@@ -890,6 +1089,25 @@ test("native CI apply requires applied/noop result and every change, never exit 
     changes: [{ status: "applied" }, { status: "noop" }],
   });
   await checkNativeApplyResult({ status: "noop", changes: [] });
+  await assert.rejects(
+    checkNativeApplyResult({
+      status: "applied",
+      changes: [],
+      diagnostics: [{ severity: "error" }],
+    }),
+    /did not report applied/,
+  );
+  await assert.rejects(
+    checkNativeApplyResult(
+      { status: "applied", changes: [] },
+      {
+        savedPlan: JSON.stringify({
+          changeSet: { changes: [{ kind: "variable.update", address: "service.indexer" }] },
+        }),
+      },
+    ),
+    /did not report applied/,
+  );
   await assert.rejects(
     checkNativeApplyResult({ status: "noop", changes: [{ status: "applied" }] }),
     /no-op requires an empty/,

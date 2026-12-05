@@ -33,7 +33,7 @@
     "lint": "biome check --write . && pnpm run lint:actions",
     "lint:actions": "mise exec --locked jactionlint -- jactionlint --profile correctness --no-online && mise exec --locked zizmor -- zizmor --offline --strict-collection --persona auditor --min-severity medium --min-confidence low --collect=workflows --collect=actions .github",
     "plan:railway": "railway config plan --out railway-plan.json",
-    "plan:railway:bootstrap": "railway config plan --file .railway/rpc-cache-bootstrap.ts --out railway-plan.json",
+    "plan:railway:base": "railway config plan --file .railway/base.ts --out railway-plan.json",
     "publish:compose": "INDEXER_DEPLOYMENT_ID=$(git rev-parse HEAD) docker compose --profile publish run --build --rm --no-deps metrics-publisher",
     "scan:docker": "mise exec -- trivy image --image-config-scanners secret --severity MEDIUM,HIGH,CRITICAL --exit-code 1",
     "scan:docker:provider": "node scripts/validate.mjs provider",

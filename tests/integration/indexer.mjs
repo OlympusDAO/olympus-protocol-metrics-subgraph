@@ -162,7 +162,9 @@ export async function verifyIndexerResumeAndReset(t, runtime = "docker") {
   const sentinel = () => sql(`SELECT count(*) FROM "BackfillSentinel" WHERE id='resume-fixture'`);
   const databaseWaits = () =>
     logs().split("Waiting up to 10 minutes for Postgres to accept connections").length - 1;
+  const resumes = () => (logs().match(/\bresum(?:e|ed|ing)\b/gi) ?? []).length;
   const initialWaits = databaseWaits();
+  const initialResumes = resumes();
   docker("stop", pg);
   docker("restart", indexer);
   await eventually(
@@ -172,10 +174,7 @@ export async function verifyIndexerResumeAndReset(t, runtime = "docker") {
     "Indexer did not stay running while Postgres was unavailable",
   );
   docker("start", pg);
-  await eventually(() => {
-    const output = logs();
-    return output.includes("Resuming") || output.includes("resum");
-  }, "Real indexer did not report resume");
+  await eventually(() => resumes() > initialResumes, "Restarted indexer did not report resume");
   assert.equal(sentinel(), "1");
   await eventually(() => {
     docker(

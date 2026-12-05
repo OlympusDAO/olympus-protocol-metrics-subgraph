@@ -102,8 +102,7 @@ check requires the core variables below before Envio starts.
 - On Railway, the indexer waits up to 10 minutes for `pg_isready` to report
   that Postgres accepts connections. It then starts Envio and resumes compatible
   state from the committed checkpoint. A readiness timeout or fatal Envio error
-  exits nonzero. Railway can retry those exits under its bounded `ON_FAILURE`
-  policy.
+  exits nonzero. Railway allows one restart under its `ON_FAILURE` policy.
 - Required `ENVIO_PG_SSL_MODE`: set according to the Railway Postgres
   connection mode. Envio accepts `false`, `true`, `require`, `allow`, `prefer`,
   or `verify-full`; it does not accept libpq-style `disable`.

@@ -3,10 +3,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createRailwayContext, type ResourceNode } from "railway/iac";
 import { describe, expect, test, vi } from "vitest";
+import defineBase, { partial as basePartial } from "../../.railway/base";
 import images from "../../.railway/images.json";
 import { currentExposure } from "../../.railway/networking";
-import defineInfrastructure from "../../.railway/railway";
-import defineCacheBootstrap, { partial } from "../../.railway/rpc-cache-bootstrap";
+import defineApplications, {
+  partial as applicationsPartial,
+  defineInfrastructure,
+} from "../../.railway/railway";
 
 vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
 
@@ -14,8 +17,12 @@ const { parse } = createRequire(new URL("../../apps/indexer/package.json", impor
   "yaml",
 );
 
-async function graph(environment = "production", define = defineInfrastructure) {
-  const ctx = createRailwayContext({ environment });
+async function graph(
+  environment = "production",
+  define = defineInfrastructure,
+  environmentId?: string,
+) {
+  const ctx = createRailwayContext({ environment, environmentId });
   const evaluated = await define(ctx, () => {
     throw new Error("Unexpected project helper");
   });
@@ -35,14 +42,66 @@ async function graph(environment = "production", define = defineInfrastructure) 
 }
 
 describe("Railway config-as-code", () => {
-  test("bootstraps only the private RPC cache and its database and volume", async () => {
-    const { addresses } = await graph("production", defineCacheBootstrap);
-    expect(partial).toBe("rpc-cache-bootstrap");
-    expect(addresses).toEqual([
+  test("owns base infrastructure and application resources in disjoint Railway partials", async () => {
+    const base = await graph("production", defineBase);
+    const applications = await graph("production", defineApplications);
+    expect(basePartial).toBe("base");
+    expect(applicationsPartial).toBe("applications");
+    expect(base.addresses).toEqual([
+      "bucket.bucket",
+      "bucket.monitor-state",
+      "database.Postgres",
+      "group.PostgreSQL",
       "service.rpc-cache",
       "service.rpc-cache-postgres",
+      "volume.postgres-volume-ytRO",
       "volume.rpc-cache-postgres-volume",
     ]);
+    expect(applications.addresses).toEqual([
+      "service.hasura",
+      "service.indexer",
+      "service.indexer-monitor",
+      "service.metrics-api",
+      "service.metrics-publisher",
+    ]);
+    expect(base.get("service.rpc-cache")).toMatchObject({
+      deploy: { healthcheckPath: "/release-health", healthcheckTimeout: 300 },
+    });
+  });
+
+  test.each([false, true])("selects upstream settings with existing cache = %s", async (exists) => {
+    vi.mocked(execFileSync).mockReturnValueOnce(
+      JSON.stringify({
+        data: {
+          environment: {
+            config: { services: exists ? { cache: {} } : {} },
+            serviceInstances: {
+              edges: exists
+                ? [
+                    {
+                      node: {
+                        serviceId: "cache",
+                        serviceName: "rpc-cache",
+                        domains: { serviceDomains: [], customDomains: [] },
+                      },
+                    },
+                  ]
+                : [],
+              pageInfo: { hasNextPage: false },
+            },
+            volumeInstances: { edges: [], pageInfo: { hasNextPage: false } },
+          },
+        },
+      }),
+    );
+    const base = await graph("production", defineBase, "fixture-env");
+    for (const id of [1, 137, 250, 4663, 8453, 42161, 80094]) {
+      const key = `UPSTREAM_RPC_URL_${id}`;
+      expect(base.get("service.rpc-cache")).toHaveProperty(
+        ["variables", key],
+        exists ? { type: "preserve" } : { type: "sharedReference", name: key },
+      );
+    }
   });
 
   test.each(["staging", "olympus-protocol-metrics--pr-406"])(
@@ -169,21 +228,32 @@ describe("Railway config-as-code", () => {
     expect(publisher).toMatchObject({
       build: {
         watchPatterns: expect.arrayContaining([
+          "/Dockerfile-indexer",
+          "/apps/indexer/src/**",
+          "/apps/indexer/config.yaml",
+          "/apps/indexer/schema.graphql",
           "/apps/metrics-publisher/src/**",
           "/apps/metrics-publisher/tsconfig.build.json",
           "/packages/metrics-artifacts/src/**",
         ]),
       },
       deploy: { cronSchedule: "15 * * * *", restartPolicyType: "NEVER" },
+      variables: {
+        PUBLISHER_START_DATE: { type: "preserve" },
+        PUBLISHER_END_DATE: { type: "preserve" },
+      },
     });
     const indexer = get("service.indexer");
     expect(indexer).toMatchObject({
       deploy: {
         restartPolicyType: "ON_FAILURE",
-        restartPolicyMaxRetries: 10,
+        restartPolicyMaxRetries: 1,
         limitOverride: { containers: { cpu: 2, memoryBytes: 2000000000 } },
       },
-      variables: { ENVIO_PG_PASSWORD: { type: "preserve" } },
+      variables: {
+        ENVIO_PG_PASSWORD: { type: "preserve" },
+        ENVIO_RPC_REQUESTS_PER_SECOND: { type: "preserve" },
+      },
     });
     expect(indexer).not.toHaveProperty("deploy.healthcheckPath");
     const routes = [
@@ -199,6 +269,9 @@ describe("Railway config-as-code", () => {
       expect(indexer).toHaveProperty([`variables`, `ENVIO_${chain}_RPC_URL`], {
         type: "literal",
         value: `http://\${{rpc-cache.RAILWAY_PRIVATE_DOMAIN}}:4000/metrics/evm/${id}`,
+      });
+      expect(indexer).toHaveProperty(["variables", `ENVIO_${chain}_RPC_REQUESTS_PER_SECOND`], {
+        type: "preserve",
       });
       expect(get("service.rpc-cache")).toHaveProperty(["variables", `UPSTREAM_RPC_URL_${id}`], {
         type: "preserve",
@@ -253,7 +326,7 @@ describe("Railway config-as-code", () => {
         ...Object.fromEntries(
           ["BUCKET", "ENDPOINT", "REGION", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY"].map((output) => [
             output,
-            { type: "reference", resource: "bucket.monitor-state", output },
+            { type: "literal", value: `\${{monitor-state.${output}}}` },
           ]),
         ),
       });
@@ -741,6 +814,9 @@ describe("Railway config-as-code", () => {
     expect(parse(readFileSync("trivy.yaml", "utf8")).vulnerability["ignore-unfixed"]).toBe(true);
     expect(scripts["scan:docker"]).not.toContain("--scanners");
     expect(scripts["plan:railway"]).toBe("railway config plan --out railway-plan.json");
+    expect(scripts["plan:railway:base"]).toBe(
+      "railway config plan --file .railway/base.ts --out railway-plan.json",
+    );
     expect(scripts["apply:railway"]).toBe(
       "railway config apply --plan railway-plan.json --environment",
     );

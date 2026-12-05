@@ -52,7 +52,7 @@ jobs:
 
   railway-apply:
     name: Railway infrastructure apply
-    timeout-minutes: 60
+    timeout-minutes: 85
     needs: [source, images]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
@@ -121,6 +121,23 @@ jobs:
       - name: Bootstrap
         if: steps.eligibility.outputs.relevant == 'true'
         uses: ./.github/actions/bootstrap
+      - name: Apply base infrastructure
+        if: steps.eligibility.outputs.relevant == 'true'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_DEPLOY_TOKEN }}
+        with:
+          script: |
+            await require("./scripts/railway-release.cjs").deployBase({ github, context, core });
+      - name: Deploy and verify RPC cache
+        id: cache
+        if: steps.eligibility.outputs.relevant == 'true'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_DEPLOY_TOKEN }}
+        with:
+          script: |
+            await require("./scripts/railway-release.cjs").deployCache({ github, context, core });
       - name: Plan production changes
         if: steps.eligibility.outputs.relevant == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
@@ -140,6 +157,7 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_DEPLOY_TOKEN }}
+          RAILWAY_CACHE_DEPLOYMENT_ID: ${{ steps.cache.outputs.deployment-id }}
         with:
           script: |
-            await require("./scripts/railway-release.cjs").apply({ github, context, core });
+            await require("./scripts/railway-release.cjs").deployPlan({ github, context, core });

@@ -19,7 +19,9 @@ function plannedBucketCreates(plan) {
   );
 }
 
-function bucketApi(query, variables) {
+class RailwayApiError extends Error {}
+
+function railwayApi(query, variables) {
   const response = require("node:child_process").spawnSync(
     "railway",
     ["api", query, "--variables", JSON.stringify(variables), "--compact"],
@@ -36,7 +38,7 @@ function bucketApi(query, variables) {
     if (result.errors?.length || !result.data) throw new Error("Railway API response incomplete");
     return result.data;
   } catch {
-    throw new Error("Railway bucket provisioning request failed; raw output withheld.");
+    throw new RailwayApiError("Railway API request failed; raw output withheld.");
   }
 }
 
@@ -69,7 +71,7 @@ async function provisionPlannedBuckets(plan, creates, release) {
       throw new Error("Saved plan contains an invalid bucket creation.");
     return { name, region };
   });
-  const snapshot = bucketApi(
+  const snapshot = railwayApi(
     `query($project: String!, $env: String!) {
       project(id: $project) { id buckets(first: 100) {
         edges { node { id name deletedAt } } pageInfo { hasNextPage }
@@ -116,7 +118,7 @@ async function provisionPlannedBuckets(plan, creates, release) {
     let bucket = matches[0];
     if (!bucket) {
       await verifyCurrentMaster(release);
-      bucket = bucketApi(
+      bucket = railwayApi(
         `mutation($input: BucketCreateInput!) { bucketCreate(input: $input) { id name } }`,
         { input: { projectId: project, environmentId: null, name } },
       ).bucketCreate;
@@ -125,7 +127,7 @@ async function provisionPlannedBuckets(plan, creates, release) {
       throw new Error("Railway did not identify the planned bucket.");
 
     const current = config.buckets?.[bucket.id];
-    if (current && !current.isDeleted) {
+    if (current && !current.isDeleted && current.isCreated !== false) {
       if (current.region !== region)
         throw new Error("The existing environment bucket has a different region from the plan.");
       continue;
@@ -134,7 +136,7 @@ async function provisionPlannedBuckets(plan, creates, release) {
   }
   if (Object.keys(patch).length) {
     await verifyCurrentMaster(release);
-    const committed = bucketApi(
+    const committed = railwayApi(
       `mutation($env: String!, $patch: EnvironmentConfig!) {
         environmentPatchCommit(environmentId: $env, patch: $patch, skipDeploys: true,
           commitMessage: "Provision buckets declared in Railway IaC")
@@ -143,6 +145,54 @@ async function provisionPlannedBuckets(plan, creates, release) {
     );
     if (!committed.environmentPatchCommit)
       throw new Error("Railway did not commit the bucket instances.");
+  }
+}
+
+function cacheInstance() {
+  const project = process.env.RAILWAY_PROJECT_ID;
+  const env = process.env.RAILWAY_ENVIRONMENT_ID;
+  if (!project || !env) throw new Error("Cache deployment requires an explicit Railway target.");
+  const { environment } = railwayApi(
+    `query($env: String!) {
+      environment(id: $env) {
+        id projectId serviceInstances(first: 100) {
+          pageInfo { hasNextPage }
+          edges { node { serviceId serviceName healthcheckPath activeDeployments { id status } } }
+        }
+      }
+    }`,
+    { env },
+  );
+  const instances = environment?.serviceInstances;
+  if (
+    environment?.id !== env ||
+    environment.projectId !== project ||
+    instances?.pageInfo?.hasNextPage !== false ||
+    !Array.isArray(instances.edges)
+  )
+    throw new Error("Cannot verify the cache deployment target.");
+  const matches = instances.edges
+    .map(({ node }) => node)
+    .filter((node) => node?.serviceName === "rpc-cache");
+  const cache = matches[0];
+  if (
+    matches.length !== 1 ||
+    !cache.serviceId ||
+    cache.healthcheckPath !== "/release-health" ||
+    !Array.isArray(cache.activeDeployments)
+  )
+    throw new Error("Base infrastructure did not configure the cache release health check.");
+  return cache;
+}
+
+function cacheDeploymentActive(deploymentId) {
+  try {
+    return cacheInstance().activeDeployments.some(
+      ({ id, status }) => id === deploymentId && status === "SUCCESS",
+    );
+  } catch (error) {
+    if (error instanceof RailwayApiError) return undefined;
+    throw error;
   }
 }
 
@@ -240,7 +290,132 @@ module.exports = {
       "Timed out waiting for external checks; production infrastructure was not applied.",
     );
   },
-  async plan({ core }) {
+  async deployBase({ github, context, core }) {
+    const stage = { github, context, core, base: true };
+    await verifyCurrentMaster(stage);
+    const ownership = require("node:child_process").spawnSync(
+      "railway",
+      ["config", "partials", "list", "--json"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30000 },
+    );
+    let owners;
+    try {
+      if (ownership.error || ownership.status !== 0) throw new Error("Ownership lookup failed");
+      const result = JSON.parse(ownership.stdout);
+      if (
+        !result.ok ||
+        result.environmentId !== process.env.RAILWAY_ENVIRONMENT_ID ||
+        !result.iacPartials ||
+        typeof result.iacPartials !== "object" ||
+        Array.isArray(result.iacPartials)
+      )
+        throw new Error("Ownership target could not be verified");
+      owners = Object.values(result.iacPartials);
+    } catch {
+      throw new Error("Cannot verify Railway IaC ownership; raw output withheld.");
+    }
+    if (owners.includes("*"))
+      throw new Error(
+        "Whole-project IaC ownership requires migration before applying named partials. See the Railway runbook.",
+      );
+    if (owners.includes("rpc-cache-bootstrap"))
+      throw new Error(
+        "Transfer existing cache bootstrap ownership to base before this release. See the Railway runbook.",
+      );
+    await module.exports.plan(stage);
+    await module.exports.verify(stage);
+    await module.exports.deployPlan(stage);
+    await module.exports.plan(stage);
+    await module.exports.verify(stage);
+    if (readSavedPlan().changeSet.changes.length)
+      throw new Error("Base infrastructure still has pending changes after apply.");
+  },
+  async deployCache({ github, context, core }) {
+    const { mkdirSync, mkdtempSync, rmSync } = require("node:fs");
+    const { spawnSync } = require("node:child_process");
+    const cache = cacheInstance();
+    await verifyCurrentMaster({ github, context });
+    process.umask(0o077);
+    const directory = mkdtempSync(`${process.env.RUNNER_TEMP}/metrics-cache-release-`);
+    let deploymentId;
+    try {
+      const run = (command, args) => {
+        const result = spawnSync(command, args, {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 120000,
+        });
+        if (result.error || result.status !== 0)
+          throw new Error("Merged cache source upload failed; raw output withheld.");
+        return result.stdout;
+      };
+      mkdirSync(`${directory}/source`, { mode: 0o700 });
+      run("git", ["archive", "--format=tar", `--output=${directory}/source.tar`, context.sha]);
+      run("tar", ["-xf", `${directory}/source.tar`, "-C", `${directory}/source`]);
+      await verifyCurrentMaster({ github, context });
+      const output = run("railway", [
+        "up",
+        `${directory}/source`,
+        "--path-as-root",
+        "--detach",
+        "--json",
+        "--project",
+        process.env.RAILWAY_PROJECT_ID,
+        "--environment",
+        process.env.RAILWAY_ENVIRONMENT_ID,
+        "--service",
+        cache.serviceId,
+      ]);
+      try {
+        deploymentId = JSON.parse(output).deploymentId;
+      } catch {
+        throw new Error("Cache deployment response was malformed; raw output withheld.");
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+    if (typeof deploymentId !== "string" || !deploymentId.trim())
+      throw new Error("Railway returned no ID for the merged cache deployment.");
+    const deadline = Date.now() + 15 * 60_000;
+    while (Date.now() < deadline) {
+      await verifyCurrentMaster({ github, context });
+      let deployment;
+      try {
+        ({ deployment } = railwayApi(
+          `query($id: String!) { deployment(id: $id) { id status serviceId environmentId } }`,
+          { id: deploymentId },
+        ));
+      } catch {
+        // The upload can return before backboard registers the deployment.
+      }
+      if (!deployment) {
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        continue;
+      }
+      if (
+        deployment?.id !== deploymentId ||
+        deployment.serviceId !== cache.serviceId ||
+        deployment.environmentId !== process.env.RAILWAY_ENVIRONMENT_ID
+      )
+        throw new Error("Cannot verify the merged cache deployment identity.");
+      if (
+        ["FAILED", "CRASHED", "REMOVED", "SKIPPED", "CANCELED", "CANCELLED"].includes(
+          deployment.status,
+        )
+      )
+        throw new Error("Merged cache deployment failed; application changes were withheld.");
+      if (deployment.status === "SUCCESS" && cacheDeploymentActive(deploymentId)) {
+        core.setOutput("deployment-id", deploymentId);
+        core.info("Merged cache deployment passed the PostgreSQL and seven historical RPC checks.");
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
+    throw new Error(
+      "Timed out waiting for the merged cache deployment; application changes were withheld.",
+    );
+  },
+  async plan({ core, base = false }) {
     if (!process.env.RAILWAY_PROJECT_ID || !process.env.RAILWAY_ENVIRONMENT_ID)
       throw new Error(
         "Set explicit RAILWAY_PROJECT_ID and RAILWAY_ENVIRONMENT_ID for production apply.",
@@ -255,6 +430,7 @@ module.exports = {
       [
         "config",
         "plan",
+        ...(base ? ["--file", ".railway/base.ts"] : []),
         "--environment",
         process.env.RAILWAY_ENVIRONMENT_ID,
         "--out",
@@ -302,7 +478,7 @@ module.exports = {
     }
     await verifyCurrentMaster({ github, context });
   },
-  async apply({ github, context, core }) {
+  async deployPlan({ github, context, core, base = false }) {
     if (!process.env.RAILWAY_API_TOKEN)
       throw new Error("Set the production environment-only RAILWAY_DEPLOY_TOKEN secret.");
     await verifyCurrentMaster({ github, context });
@@ -314,7 +490,7 @@ module.exports = {
       );
       // Native apply can create the project bucket without its environment instance.
       await provisionPlannedBuckets(savedPlan, buckets, { github, context });
-      await module.exports.plan({ core });
+      await module.exports.plan({ core, base });
       await module.exports.verify({ github, context });
       savedPlan = readSavedPlan();
       if (plannedBucketCreates(savedPlan).length)
@@ -327,6 +503,19 @@ module.exports = {
       )
         throw new Error("Railway plan changed outside bucket creation; refusing automatic apply.");
       core.info("Declared bucket instances verified before applying dependent services.");
+    }
+    if (!base) {
+      const deploymentId = process.env.RAILWAY_CACHE_DEPLOYMENT_ID;
+      let active;
+      for (let attempt = 0; deploymentId && active === undefined && attempt < 3; attempt++) {
+        if (attempt) await new Promise((resolve) => setTimeout(resolve, 5000));
+        active = cacheDeploymentActive(deploymentId);
+      }
+      if (active !== true)
+        throw new Error(
+          "The verified cache deployment is no longer active or could not be confirmed; refusing application apply.",
+        );
+      await verifyCurrentMaster({ github, context });
     }
     // Native 5.75 saved-plan apply can exit zero on failed/partial results.
     // Keep both streams private: outputs/diagnostics can contain secrets.
@@ -362,7 +551,11 @@ module.exports = {
     if (
       !accepted.has(result?.status) ||
       !Array.isArray(result.changes) ||
-      !result.changes.every((change) => accepted.has(change?.status))
+      !result.changes.every((change) => accepted.has(change?.status)) ||
+      result.diagnostics?.some((diagnostic) => diagnostic?.severity === "error") ||
+      (result.status === "applied" &&
+        savedPlan.changeSet.changes.length > 0 &&
+        result.changes.length === 0)
     ) {
       throw new Error(
         "Native Railway apply did not report applied/noop for the result and every change; raw output withheld. Do not retry blindly.",

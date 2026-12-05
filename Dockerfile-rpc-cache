@@ -10,10 +10,13 @@ ENV GOTOOLCHAIN=local CGO_ENABLED=0
 COPY services/rpc-cache/private-errors.patch /tmp/private-errors.patch
 COPY services/rpc-cache/pgx-v5.patch /tmp/pgx-v5.patch
 COPY services/rpc-cache/reject-null-cache.patch /tmp/reject-null-cache.patch
+COPY services/rpc-cache/release-health.patch /tmp/release-health.patch
+COPY services/rpc-cache/release-health.go /src/erpc/release_health.go
 RUN apk add --no-cache patch \
     && patch -p1 < /tmp/private-errors.patch \
     && patch -p1 < /tmp/pgx-v5.patch \
     && patch -p1 < /tmp/reject-null-cache.patch \
+    && patch -p1 < /tmp/release-health.patch \
     && gofmt -w erpc/http_server.go data/postgresql*.go auth/strategy_database_test.go \
     && go get golang.org/x/crypto@v0.58.0 golang.org/x/net@v0.62.0 github.com/jackc/pgx/v5@v5.12.0 go.opentelemetry.io/otel/sdk@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 \
     && go mod tidy \

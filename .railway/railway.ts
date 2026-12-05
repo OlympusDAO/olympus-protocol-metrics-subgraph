@@ -134,7 +134,11 @@ const failure = (healthcheckPath: string) => ({
   restartPolicyMaxRetries: 1,
 });
 
-export default defineRailway((ctx) => {
+export const partial = "applications";
+
+type Stage = "base" | "applications";
+
+function infrastructure(ctx: RailwayContext, stage?: Stage) {
   const production = ctx.isEnvironment("production");
   const live = existingResources(ctx);
   const size = (name: string, minimum: number) =>
@@ -189,6 +193,11 @@ export default defineRailway((ctx) => {
       DATABASE_URL: `postgresql://postgres:\${{POSTGRES_PASSWORD}}@\${{RAILWAY_PRIVATE_DOMAIN}}:5432/railway`,
     },
   });
+  const upstreamKeys = Object.keys(rpcVariables).map((id) => `UPSTREAM_RPC_URL_${id}`);
+  const cacheUpstreams =
+    live && !live.tcpPorts.has("rpc-cache")
+      ? Object.fromEntries(upstreamKeys.map((key) => [key, ctx.shared[key]]))
+      : preserved(upstreamKeys);
   const cache = service("rpc-cache", {
     ...deployment,
     build: build("rpc-cache", [
@@ -198,12 +207,14 @@ export default defineRailway((ctx) => {
       "/services/rpc-cache/private-errors.patch",
       "/services/rpc-cache/pgx-v5.patch",
       "/services/rpc-cache/reject-null-cache.patch",
+      "/services/rpc-cache/release-health.go",
+      "/services/rpc-cache/release-health.patch",
     ]),
-    deploy: { ...limits(), ...failure("/healthcheck") },
+    deploy: { ...limits(), ...failure("/release-health"), healthcheckTimeout: 300 },
     env: {
       PORT: "4000",
       RPC_CACHE_DATABASE_URL: ref(cacheDatabase, "DATABASE_URL"),
-      ...preserved(Object.keys(rpcVariables).map((id) => `UPSTREAM_RPC_URL_${id}`)),
+      ...cacheUpstreams,
     },
   });
 
@@ -213,20 +224,21 @@ export default defineRailway((ctx) => {
       `http://\${{rpc-cache.RAILWAY_PRIVATE_DOMAIN}}:4000/metrics/evm/${id}`,
     ]),
   );
+  const indexerBuild = build("indexer", [
+    "/apps/indexer/src/**",
+    "/apps/indexer/config.yaml",
+    "/apps/indexer/schema.graphql",
+    "/apps/indexer/tsconfig.json",
+    "/apps/indexer/envio-env.d.ts",
+    ...sharedWatch,
+  ]);
   const indexer = service("indexer", {
     ...deployment,
-    build: build("indexer", [
-      "/apps/indexer/src/**",
-      "/apps/indexer/config.yaml",
-      "/apps/indexer/schema.graphql",
-      "/apps/indexer/tsconfig.json",
-      "/apps/indexer/envio-env.d.ts",
-      ...sharedWatch,
-    ]),
+    build: indexerBuild,
     deploy: {
       ...limits(2, 2000000000),
       restartPolicyType: "ON_FAILURE",
-      restartPolicyMaxRetries: 10,
+      restartPolicyMaxRetries: 1,
     },
     env: {
       ...preserved([
@@ -240,7 +252,11 @@ export default defineRailway((ctx) => {
         "ENVIO_PG_USER",
         "ENVIO_RPC_HTTP_BATCH_SIZE",
         "ENVIO_RPC_MULTICALL_BATCH_SIZE",
+        "ENVIO_RPC_REQUESTS_PER_SECOND",
         "ENVIO_RPC_TIMEOUT_MS",
+        ...Object.values(rpcVariables).map((key) =>
+          key.replace(/_RPC_URL$/, "_RPC_REQUESTS_PER_SECOND"),
+        ),
         ...hasuraKeys,
       ]),
       PORT: "9898",
@@ -271,11 +287,13 @@ export default defineRailway((ctx) => {
       DISCORD_WEBHOOK_URL_PREVIEW: ctx.shared.DISCORD_WEBHOOK_URL_PREVIEW,
       MONITOR_NAME: "Metrics",
       MONITOR_COOLDOWN_MINUTES: preserve(),
-      BUCKET: ref(monitorState, "BUCKET"),
-      ENDPOINT: ref(monitorState, "ENDPOINT"),
-      REGION: ref(monitorState, "REGION"),
-      ACCESS_KEY_ID: ref(monitorState, "ACCESS_KEY_ID"),
-      SECRET_ACCESS_KEY: ref(monitorState, "SECRET_ACCESS_KEY"),
+      // Railway resolves the reference after the bucket's base partial is applied.
+      ...Object.fromEntries(
+        ["BUCKET", "ENDPOINT", "REGION", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY"].map((key) => [
+          key,
+          `\${{monitor-state.${key}}}`,
+        ]),
+      ),
     },
   });
   const hasura = service("hasura", {
@@ -297,15 +315,17 @@ export default defineRailway((ctx) => {
       "/apps/metrics-publisher/src/**",
       "/apps/metrics-publisher/tsconfig.build.json",
       "/packages/metrics-artifacts/src/**",
-      ...sharedWatch,
+      ...indexerBuild.watchPatterns,
     ]),
     deploy: { ...limits(), cronSchedule: "15 * * * *", restartPolicyType: "NEVER" },
     env: preserved([
       ...artifactKeys,
       ...hasuraKeys,
+      "PUBLISHER_END_DATE",
       "PUBLISHER_LOCK_TTL_MS",
       "PUBLISHER_PUBLIC_START_DATE",
       "PUBLISHER_REQUEST_TIMEOUT_MS",
+      "PUBLISHER_START_DATE",
     ]),
   });
   const metricsApiPort = publicHttpTargetPorts["metrics-api"];
@@ -324,6 +344,18 @@ export default defineRailway((ctx) => {
     env: { ...preserved(artifactKeys), PORT: String(metricsApiPort) },
   });
 
+  const resources = {
+    base: [
+      group("PostgreSQL", [postgres]),
+      importedVolume,
+      artifactBucket,
+      monitorState,
+      cache,
+      cacheDatabase,
+      cacheVolume,
+    ],
+    applications: [indexer, indexerMonitor, hasura, metricsPublisher, metricsApi],
+  };
   const definition = {
     variables: {
       managed: true,
@@ -335,20 +367,16 @@ export default defineRailway((ctx) => {
         "RPC_CACHE_MAX_RPS",
       ],
     },
-    resources: [
-      group("PostgreSQL", [postgres]),
-      importedVolume,
-      artifactBucket,
-      monitorState,
-      indexer,
-      indexerMonitor,
-      hasura,
-      metricsPublisher,
-      metricsApi,
-      cache,
-      cacheDatabase,
-      cacheVolume,
-    ],
+    resources:
+      stage === undefined ? [...resources.base, ...resources.applications] : resources[stage],
   };
   return enforcePublicNetworking(project("treasury-subgraph", definition), live?.tcpPorts);
-});
+}
+
+export const defineInfrastructure = defineRailway((ctx) => infrastructure(ctx));
+
+export function defineStage(stage: Stage) {
+  return defineRailway((ctx) => infrastructure(ctx, stage));
+}
+
+export default defineStage("applications");

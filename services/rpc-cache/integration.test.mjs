@@ -64,6 +64,7 @@ test("eRPC persists finalized calls across process restarts and bypasses volatil
   const cache = `${prefix}-erpc`;
   const counts = new Map();
   const zeroWord = `0x${"00".repeat(32)}`;
+  let failReleaseProbe = false;
   const upstream = createServer(async (request, response) => {
     let raw = "";
     for await (const chunk of request) raw += chunk;
@@ -78,7 +79,7 @@ test("eRPC persists finalized calls across process restarts and bypasses volatil
         case "eth_syncing":
           return { jsonrpc: "2.0", id, result: false };
         case "eth_blockNumber":
-          return { jsonrpc: "2.0", id, result: "0x80000" };
+          return { jsonrpc: "2.0", id, result: "0x10000000" };
         case "eth_getBlockByNumber":
           if (chain === 250 && params[0] === "finalized") {
             return { jsonrpc: "2.0", id, error: { code: -32602, message: "Unsupported tag" } };
@@ -87,7 +88,7 @@ test("eRPC persists finalized calls across process restarts and bypasses volatil
             jsonrpc: "2.0",
             id,
             result: {
-              number: ["finalized", "latest"].includes(params[0]) ? "0x80000" : "0x200",
+              number: ["finalized", "latest"].includes(params[0]) ? "0x10000000" : "0x200",
               hash: `0x${"ab".repeat(32)}`,
               parentHash: `0x${"cd".repeat(32)}`,
               receiptsRoot: `0x${"ef".repeat(32)}`,
@@ -127,6 +128,9 @@ test("eRPC persists finalized calls across process restarts and bypasses volatil
               return { jsonrpc: "2.0", id, result: "0x1234" };
           }
         case "eth_getBalance":
+          if (failReleaseProbe && chain === 250 && params[0].toLowerCase().endsWith("dead")) {
+            return { jsonrpc: "2.0", id, error: { code: -32000, message: "historical state is not available" } };
+          }
           return { jsonrpc: "2.0", id, result: "0x0" };
         case "eth_getLogs":
           return { jsonrpc: "2.0", id, result: [] };
@@ -186,6 +190,25 @@ test("eRPC persists finalized calls across process restarts and bypasses volatil
     container("exec", cache, "/healthcheck");
     return true;
   }, "eRPC did not become healthy");
+  const cacheSql = (query) =>
+    container("exec", postgres, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-Atc", query);
+  await eventually(() => cacheSql("SELECT to_regclass('rpc_cache')") === "rpc_cache", "eRPC cache table was not created");
+  const releaseHealth = () => fetch(`${base()}/release-health`, { signal: AbortSignal.timeout(6000) });
+  const setCacheReadOnly = (mode) => container(
+    "exec", "-e", "PGOPTIONS=-c default_transaction_read_only=off", postgres,
+    "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-Atc",
+    `ALTER DATABASE postgres SET default_transaction_read_only = ${mode}`,
+  );
+  setCacheReadOnly("on");
+  assert.equal((await releaseHealth()).status, 503);
+  setCacheReadOnly("off");
+  failReleaseProbe = true;
+  assert.equal((await releaseHealth()).status, 503);
+  failReleaseProbe = false;
+  container("stop", postgres);
+  assert.equal((await releaseHealth()).status, 503);
+  container("start", postgres);
+  await eventually(async () => (await releaseHealth()).status === 204, "eRPC release historical probes did not pass");
   const count = (chain, method, params) => counts.get(requestKey(chain, method, params)) ?? 0;
   await eventually(
     () => [137, 250].every((chain) => count(chain, "eth_getBlockByNumber", ["finalized", false])),
@@ -214,8 +237,6 @@ test("eRPC persists finalized calls across process restarts and bypasses volatil
   };
 
   const call = (chain, params) => rpc(chain, "eth_call", params);
-  const cacheSql = (query) =>
-    container("exec", postgres, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-Atc", query);
   const target = { to: `0x${"11".repeat(20)}`, data: "0x1234" };
   const historical = [target, "0x100"];
   const first = await call(137, historical);
@@ -318,7 +339,7 @@ test("eRPC persists finalized calls across process restarts and bypasses volatil
   for (const tag of ["latest", "safe"]) {
     for (let index = 0; index < 2; index += 1) {
       const response = await rpc(137, "eth_getBlockByNumber", [tag, false]);
-      assert.equal(response.body.result?.number, tag === "safe" ? "0x200" : "0x80000");
+      assert.equal(response.body.result?.number, tag === "safe" ? "0x200" : "0x10000000");
       assert.notEqual(response.status, "HIT");
     }
   }

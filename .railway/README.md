@@ -6,20 +6,21 @@ identities and credentials, and adds a private persistent RPC cache. Only
 for exposure, storage and native CLI limits; this runbook does not certify live state.
 
 Application sources follow `master` with `checkSuites: true` (Wait for CI).
-The CI workflow applies infrastructure after source and owned-image/integration
-checks, before GitHub-triggered app deployments proceed. Plan evaluates
+The CI workflow applies the base and application partials after source and image
+checks. It verifies the new cache between the two applies. GitHub-triggered
+app deployments follow CI. Plan evaluates
 executable authoring config and previews changes without provider writes. Apply
 changes infrastructure and service source/image/env/build/network settings and
 may redeploy or restart services; it is not a database migration.
 
-Routine deployments are automatic: credential-free PR checks → reviewed
-`master` merge → required checks → trusted production plan and automatic apply
-inside CI → app deployment. The serialized `railway-apply` job reconciles every
+Routine deployments start with credential-free PR checks → reviewed
+`master` merge → required checks → base apply → cache deployment and verification
+→ application apply → app deployment. The serialized `railway-apply` job reconciles every
 reviewed merge, including docs-only changes. It waits for exact-SHA Dependency
 Audit, managed CodeQL and external checks, rejects stale master revisions before
 bootstrap and again before apply, and accepts only complete native applied/noop
 results. Direct master pushes fail CI instead of bypassing IaC. Manual commands
-below remain for separately authorized bootstrap, maintenance and recovery.
+below cover rehearsals, maintenance and recovery.
 
 `master` is production. `develop` still exists as the GitHub default branch, but
 there is no staging/develop environment. Merging into `develop` does not release
@@ -30,8 +31,8 @@ Live activation first requires protected production branch/environment rules
 and environment-only credentials, with repository-token fallback removed.
 Production credentials must never reach PR jobs. In GitHub environment
 `treasury-subgraph / production`, configure environment-only `RAILWAY_DEPLOY_TOKEN`.
-The job maps it to `RAILWAY_API_TOKEN` only for native plan/apply against the exact
-project/environment IDs below. It never falls back to `RAILWAY_TOKEN`. No live
+The job maps it to `RAILWAY_API_TOKEN` only for release steps against the exact
+project and environment IDs below. It never falls back to `RAILWAY_TOKEN`. No live
 secret, branch or environment settings are changed by these source edits.
 
 Verify Wait for CI on every GitHub-backed service before activation. Production
@@ -122,6 +123,8 @@ chmod 600 railway-plan.json
 pnpm install --frozen-lockfile
 railway status
 railway config migrate status
+pnpm run plan:railway:base --environment 34764411-35d7-466c-8249-612730c36c07
+# Save the base plan privately if both plans are needed.
 pnpm run plan:railway --environment 34764411-35d7-466c-8249-612730c36c07
 ```
 
@@ -137,12 +140,10 @@ mount contracts. See the [security posture](../docs/security-posture.md).
 
 ## First RPC cache rollout
 
-Run these steps in order. The cache-only apply provisions eRPC and its
-database. The production workflow must then deploy and verify eRPC before the
-full apply changes the indexer routes. **The current workflow can apply the
-routes before an eRPC health check. Before stopping production writers,
-changing production storage, or merging the release, verify that CI enforces
-the [cache readiness step](#merge-and-verify-the-rollout).**
+Prepare the archive RPC variables and Envio storage before the merge. If the
+environment has earlier cache-only ownership, transfer it to the base partial.
+The [release workflow](#merge-and-verify-the-rollout) applies the base before
+it deploys the cache and applies the application configuration.
 
 ### Link production and prepare the plan file
 
@@ -169,28 +170,23 @@ Keep the saved plan and any variable exports outside Git.
 
 ### Set up a rehearsal copy
 
-Stage a copy of production before starting deployments. Verify that it has
-its own database volumes and artifact bucket. Before starting Hasura or the
-indexer, verify their effective Postgres and Hasura settings resolve to the
-copy. Check the private hosts, database names, and credential references.
-Before deploying the API or publisher, verify that their effective
-`ARTIFACT_*` endpoint, bucket name, and credentials target the copy's bucket.
+Stage a copy of production before starting deployments. Verify that the copy
+has separate database volumes and buckets. Verify that the database, Hasura
+and `ARTIFACT_*` variables resolve to the copy. Hold automatic deployments
+and pause scheduled jobs. Use a private application definition with both cron
+schedules disabled. In a private checkout, create the copy and remove the two
+`cronSchedule` settings from it.
 
-Hold automatic deployments and pause scheduled jobs. In a private release
-checkout, copy the full and cache-only definitions in the same `.railway`
-directory. Keep the sibling files and install the pinned SDK in that checkout.
-Make the rehearsal bootstrap partial import the rehearsal full definition.
-Specify the GitHub source branch for new services. Keep the publisher and
-monitor schedules disabled in the rehearsal full definition.
+```sh
+REHEARSAL_APPLICATIONS_CONFIG="$PWD/.railway/applications-rehearsal.ts"
+cp .railway/railway.ts "$REHEARSAL_APPLICATIONS_CONFIG"
+```
 
-From the release checkout, install the tools and dependencies from the
-production setup. In a separate shell, set the verified project and copy IDs.
+Set the project and copy IDs. Verify the linked copy before every mutation.
 
 ```sh
 METRICS_PROJECT_ID=1eff0b7c-1ab5-4f50-8c0d-29086746a17b
 METRICS_ENVIRONMENT_ID=VERIFIED_REHEARSAL_ENVIRONMENT_ID
-REHEARSAL_BOOTSTRAP_CONFIG="$PWD/.railway/rpc-cache-bootstrap-rehearsal.ts"
-REHEARSAL_FULL_CONFIG="$PWD/.railway/railway-rehearsal.ts"
 railway link --project "$METRICS_PROJECT_ID" --environment "$METRICS_ENVIRONMENT_ID"
 railway status
 
@@ -199,93 +195,61 @@ touch railway-plan.json
 chmod 600 railway-plan.json
 ```
 
-Verify the linked copy and `METRICS_ENVIRONMENT_ID` before each mutation.
-
-1. Deploy the existing indexer revision in the copy and record partial indexing.
-2. [Provision the cache](#provision-and-configure-the-cache) and set its seven
-   archive URLs in the copy. Substitute this command for the bootstrap plan.
+1. Deploy the existing indexer revision in the copy. Record partial indexing.
+2. [Configure the archive RPC variables](#configure-archive-rpc-variables).
+   If the copy has legacy cache ownership, [transfer it](#transfer-existing-cache-ownership).
+3. Plan the base partial. Verify resource identities, image changes and
+   database settings. Apply the saved plan after approval. Verify that the
+   base plan converges and both buckets exist in the copy.
 
    ```sh
-   railway config plan --file "$REHEARSAL_BOOTSTRAP_CONFIG" \
-     --environment "$METRICS_ENVIRONMENT_ID" --out railway-plan.json
+   pnpm run plan:railway:base --environment "$METRICS_ENVIRONMENT_ID"
+   pnpm run apply:railway "$METRICS_ENVIRONMENT_ID" --json
+   pnpm run plan:railway:base --environment "$METRICS_ENVIRONMENT_ID"
    ```
 
-   Export the reviewed release commit to a clean directory. Replace
-   `VERIFIED_RELEASE_COMMIT` with its full SHA.
+   If the native plan proposes bucket creation, verify the live instances
+   after the apply. If a bucket is missing, stop the rehearsal before applying
+   the application partial.
+4. Export the reviewed revision. Replace `VERIFIED_RELEASE_COMMIT` with its
+   full SHA. Deploy the export to the copy's cache service.
 
    ```sh
    REHEARSAL_DIR=$(mktemp -d)
    mkdir "$REHEARSAL_DIR/source"
    git archive --format=tar --output="$REHEARSAL_DIR/source.tar" VERIFIED_RELEASE_COMMIT
    tar -xf "$REHEARSAL_DIR/source.tar" -C "$REHEARSAL_DIR/source"
-
    railway up "$REHEARSAL_DIR/source" --path-as-root --detach \
      --project "$METRICS_PROJECT_ID" --environment "$METRICS_ENVIRONMENT_ID" \
      --service rpc-cache
    ```
 
-3. From inside the copy, verify `/healthcheck` and a historical read through
-   each of the seven eRPC routes. Stop before switching the routes on failure.
-4. [Release bootstrap ownership](#release-bootstrap-ownership). Complete the
-   [storage preflight](#indexer-storage-preflight) and
-   [guard indexer startup](#guard-indexer-startup) before the
-   [Config File cutover](#move-existing-services-from-config-as-code-to-iac).
-   Prepare storage in the copy using the recorded database port.
-   Skip the production merge. Plan and apply the route switch in the copy.
-   Use this plan command for all full plans in the rehearsal.
+   Verify that the new deployment becomes active. Verify that `/release-health`
+   returns HTTP 204 in the copy. It checks the cache database and all seven
+   archive routes inside the cache container. If the check fails, stop before
+   the application apply.
+5. [Guard indexer startup](#guard-indexer-startup) and complete the
+   [Config File cutover](#move-existing-services-from-config-as-code-to-iac) in the copy.
+   [Prepare Envio storage](#prepare-envio-319-storage). Plan and apply the
+   application partial with the paused schedules. Verify all seven indexer
+   RPC variables point to the copy's cache.
 
    ```sh
-   railway config plan --file "$REHEARSAL_FULL_CONFIG" \
+   railway config plan --file "$REHEARSAL_APPLICATIONS_CONFIG" \
      --environment "$METRICS_ENVIRONMENT_ID" --out railway-plan.json
-   ```
-
-   Review the saved plan. Verify that both jobs stay paused. Apply the plan
-   after approval.
-
-   ```sh
    pnpm run apply:railway "$METRICS_ENVIRONMENT_ID" --json
    ```
 
-   Before starting the indexer, check the [full apply result](#accept-an-apply-result)
-   and verify all seven indexer RPC variables point to the copy's eRPC service.
-5. [Release the startup guard](#release-the-startup-guard).
-   Deploy the same export to the copy's indexer. Repeat the `railway up`
-   command with `--service indexer`. Verify `/healthz` and persisted chain progress.
-   Verify the running indexer uses the seven eRPC URLs. Confirm indexer traffic
-   reaches the copy's cache.
-   Stop the rehearsal workloads when the check is complete.
+6. [Release the startup guard](#release-the-startup-guard).
+   Deploy the export to the indexer with the same `railway up` command and
+   `--service indexer`. Verify `/healthz`, persisted chain progress and cache
+   traffic. Stop the rehearsal workloads after verification.
 
-### Provision and configure the cache
+### Configure archive RPC variables
 
-Generate the plan with the [cache-only partial](rpc-cache-bootstrap.ts).
-
-```sh
-pnpm run plan:railway:bootstrap --environment "$METRICS_ENVIRONMENT_ID"
-```
-
-Review `railway-plan.json`. Expect changes only to `service.rpc-cache`,
-`service.rpc-cache-postgres`, and `volume.rpc-cache-postgres-volume`. Verify the
-private endpoints, volume attachment, image reference and preserved variables. After
-separate live approval, apply that saved plan.
-
-```sh
-pnpm run apply:railway "$METRICS_ENVIRONMENT_ID" --json
-```
-
-Require top-level `applied` and a complete list of `applied` or `noop` changes
-with no failed diagnostics. An empty reviewed plan can return `noop`. An exit
-code of zero alone is insufficient. Stop on a staged, partial or failed apply.
-Inspect the raw result locally and keep it private.
-Confirm that the three resources exist, that the cache database has its own
-volume, and that both cache services have only private network endpoints. The
-cache build can fail while its Dockerfile is absent from `master`. The running
-indexer keeps its current RPC URLs.
-
-In the verified Railway environment, open **rpc-cache → Variables** and set
-`UPSTREAM_RPC_URL_<id>` for chains **1, 137, 250, 8453, 42161, 80094, and 4663**.
-Use archive endpoints. To set a variable with the CLI, send the value on stdin
-from a private file. Repeat this example for each chain with its own key and
-URL. The command saves the variable without triggering a deployment.
+For an existing `rpc-cache` service, keep its seven `UPSTREAM_RPC_URL_*`
+variables in Railway. Verify presence without printing the values. If a value
+is missing, set it before the first staged release. Example for Fantom:
 
 ```sh
 railway variable set --project "$METRICS_PROJECT_ID" \
@@ -293,28 +257,45 @@ railway variable set --project "$METRICS_PROJECT_ID" \
   --skip-deploys --stdin UPSTREAM_RPC_URL_250 < /path/to/private/fantom-rpc-url
 ```
 
-Confirm that `rpc-cache` tracks `master` and has Wait for CI enabled.
-The cache database uses Railway's PostgreSQL `:18` tag. It can pick up newer
-18.x images on redeploy. Set Railway's separate
-[Image Auto Updates policy](https://docs.railway.com/deployments/image-auto-updates)
-if automatic redeploys are wanted.
+For a new cache service, create these Railway shared variables before the base
+apply. IaC references them at creation and preserves the service variables on
+subsequent plans.
 
-### Release bootstrap ownership
-
-The full IaC plan can adopt the three cache resources once the named partial
-releases them. Preview the release and confirm that it lists exactly the cache,
-its database, and its volume.
-
-```sh
-railway status
-railway config partials release rpc-cache-bootstrap --dry-run
+```text
+UPSTREAM_RPC_URL_1
+UPSTREAM_RPC_URL_137
+UPSTREAM_RPC_URL_250
+UPSTREAM_RPC_URL_4663
+UPSTREAM_RPC_URL_8453
+UPSTREAM_RPC_URL_42161
+UPSTREAM_RPC_URL_80094
 ```
 
-After approval, release the ownership and verify that the partial is gone.
-Railway keeps the services, variables, and volume in place.
+### Transfer existing cache ownership
+
+Run `railway config partials list` against the linked target. If
+`rpc-cache-bootstrap` owns the cache resources, transfer them to `base` once.
+The transfer preserves the services, variables and volume.
+
+If the list shows a `*` owner, stop before applying either partial. Railway
+CLI 5.75 requires a named source for ownership transfer. Arrange a whole-project
+ownership migration with Railway before using the two partials in that
+environment. A fresh environment with no IaC owners can start directly with
+the base apply.
 
 ```sh
-railway config partials release rpc-cache-bootstrap
+railway config partials transfer rpc-cache-bootstrap base --dry-run \
+  --resource service.rpc-cache --resource service.rpc-cache-postgres \
+  --resource volume.rpc-cache-postgres-volume
+```
+
+Verify the preview lists only those three resources. After approval, use
+the preview ETag and verify ownership.
+
+```sh
+railway config partials transfer rpc-cache-bootstrap base \
+  --resource service.rpc-cache --resource service.rpc-cache-postgres \
+  --resource volume.rpc-cache-postgres-volume --base-config-etag VERIFIED_ETAG
 railway config partials list
 ```
 
@@ -364,10 +345,10 @@ Hold automatic deployments for `hasura`, `indexer`, `metrics-api`, and
 Verify that the list is complete. Verify the indexer startup guard is set.
 Record the service ID and Config File path
 for each of those four services that still has a path.
-If the set is empty, proceed to the full plan preview below.
+If the set is empty, proceed to the application plan preview below.
 Before clearing Hasura's Config File path, set its replacement build and
-deploy settings. The fresh-database procedure deploys Hasura before the full
-apply.
+deploy settings. The fresh-database procedure deploys Hasura before the
+application apply.
 
 Clearing Config File paths can redeploy services and affect environments that
 inherit production. Review the affected environments before approval. Verify
@@ -389,18 +370,18 @@ Check that service and volume identities are preserved. Keep the recorded paths
 outside Git. To roll back, use the same update with each service's recorded path
 while the legacy files are available to the services.
 
-Retain the consumed bootstrap plan privately. Generate a fresh read-only plan
-to check what the full rollout will change.
+Generate a fresh read-only plan for each partial.
 
 ```sh
+pnpm run plan:railway:base --environment "$METRICS_ENVIRONMENT_ID"
+# Save the base plan privately if both plans are needed.
 pnpm run plan:railway --environment "$METRICS_ENVIRONMENT_ID"
 ```
 
-Review the seven planned indexer routes. Verify that the plan keeps the main
-Postgres image, TLS, PGDATA, mount path, and volume identity. IaC reads the
-image already configured on the main Postgres service. Stop if the plan shows
-an image change. The first RPC cache rollout requires no main Postgres image
-maintenance.
+Review the seven indexer routes in the application plan. In the base plan,
+verify the main Postgres image, TLS, PGDATA, mount path and volume identity.
+IaC reads the image already configured on the main Postgres service. If the
+plan shows a main Postgres image change, stop.
 
 ### Prepare Envio 3.19 storage
 
@@ -558,11 +539,13 @@ Merge the reviewed release to `master` after the production prerequisites and
 the preview rehearsal are complete. CI must follow this order.
 
 1. Run the required release checks.
-2. Deploy `rpc-cache` at the merged commit. From inside Railway, verify
-   `/healthcheck` and a successful historical read at a known block through
-   each of the seven `/metrics/evm/<id>` routes. Stop before changing the routes
-   if any check fails.
-3. Generate and apply a fresh full plan. This switches the indexer to eRPC.
+2. Plan and apply the `base` partial. Verify that its fresh plan is empty.
+3. Upload the merged source to `rpc-cache`. Wait for that deployment to become
+   active. Railway probes `/release-health` before it activates the deployment.
+   The check verifies the cache database and reads historical state through
+   every eRPC route. It bypasses cached results.
+4. Plan the `applications` partial. Verify that the checked cache deployment is
+   still active before applying. This switches the indexer to eRPC.
 
 After CI completes, check the active deployments in Railway.
 [Release the startup guard](#release-the-startup-guard).
@@ -581,7 +564,7 @@ while retaining both databases.
 
 ### Release the startup guard
 
-Verify the full apply result. Keep automatic deployments held. Verify that
+Verify the application apply result. Keep automatic deployments held. Verify that
 no 3.14 deployment is running or queued. Before deploying the verified 3.19
 revision, restore the original port from the private file without redeploying.
 

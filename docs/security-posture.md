@@ -54,12 +54,11 @@ that a live endpoint was removed. See the upstream
 
 Use the [domain-reconciliation procedure](../.railway/README.md#reconcile-public-domains)
 for exact-ID deletion review and the [native plan/apply runbook](../.railway/README.md)
-for private artifacts, approval and JSON status acceptance. The public allowlist
-is service-level: valid generated/custom domains on `metrics-api` pass regardless
-of hostname/port; desired source hostname stays configured. Saved-plan apply
-does not reevaluate the source guard, and CLI5.75 may exit zero for failed/partial
-applies, so postapply inventory and a fresh plan remain required. No custom
-mutation wrapper or automatic apply workflow is used.
+for private artifacts, approval and JSON status acceptance. Generated and custom
+domains on `metrics-api` can target port `8080` or use Railway's automatic target.
+CLI 5.75 can return exit zero for a failed or partial apply. The production workflow
+checks the base apply and cache deployment before it applies application settings.
+Manual applies require an inventory and a fresh plan after the apply.
 
 Repository tests evaluate the installed SDK/project and serialize the emitted
 desired resources, including null entries and provider-response negative cases.
