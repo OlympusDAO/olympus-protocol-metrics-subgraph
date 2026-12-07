@@ -492,8 +492,14 @@ test("production apply excludes only same-SHA scheduled and manual drift check s
   await runGate(() => [success], checks, [], "merged-release", runs);
   for (const change of [
     { head_sha: "older-release" },
+    { head_sha: undefined },
     { path: ".github/workflows/other.yml@master" },
+    { path: ".github/workflows/railway-drift.yml@" },
+    { path: 42 },
+    { path: undefined },
     { event: "push" },
+    { event: undefined },
+    { check_suite_id: undefined },
   ]) {
     await assert.rejects(
       runGate(() => [success], checks, [], "merged-release", [runs[0], { ...runs[1], ...change }]),

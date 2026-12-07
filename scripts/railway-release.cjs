@@ -248,7 +248,9 @@ module.exports = {
             .filter(
               (run) =>
                 run.head_sha === context.sha &&
-                run.path?.split("@", 1)[0] === ".github/workflows/railway-drift.yml" &&
+                typeof run.path === "string" &&
+                !run.path.endsWith("@") &&
+                run.path.split("@", 1)[0] === ".github/workflows/railway-drift.yml" &&
                 ["schedule", "workflow_dispatch"].includes(run.event) &&
                 run.check_suite_id,
             )

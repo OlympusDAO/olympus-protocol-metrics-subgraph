@@ -166,7 +166,7 @@ module.exports = {
           );
         }
       }
-      if (!(await masterIsCurrent({ github, context }))) deferred = true;
+      if (!deferred && !(await masterIsCurrent({ github, context }))) deferred = true;
       if (deferred)
         note("Deferred: master advanced during planning; results are no longer current.");
     } catch {
