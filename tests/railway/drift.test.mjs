@@ -17,6 +17,7 @@ const makePlan = (partial, extra = {}) => ({
   kind: "railway.config.plan",
   version: 1,
   environmentId,
+  configEtag: "fixture-etag",
   claim: false,
   changeSet: { version: 1, ...(partial === null ? {} : { partial }), changes: [], diagnostics: [] },
   ...extra,
@@ -148,7 +149,16 @@ async function check({
         },
       },
     });
-    if (expectedError) await assert.rejects(result, expectedError);
+    if (expectedError)
+      await assert.rejects(result, (error) => {
+        assert.match(error.message, expectedError);
+        for (let cause = error; cause; cause = cause.cause)
+          assert(
+            !String(cause).includes(privateMarker),
+            "thrown errors must not expose native output",
+          );
+        return true;
+      });
     else await result;
     assert.equal(summary.length, 1);
     assert(![...notes, ...summary].join("\n").includes(privateMarker));
@@ -234,6 +244,10 @@ test("native and malformed plan failures are unverifiable, not hidden drift, and
     { plan: makePlan("base", { kind: "wrong" }) },
     { plan: makePlan("base", { version: 2 }) },
     { plan: makePlan("base", { environmentId: "preview" }) },
+    { plan: makePlan("base", { configEtag: undefined }) },
+    { plan: makePlan("base", { configEtag: 1 }) },
+    { plan: makePlan("base", { configEtag: "" }) },
+    { plan: makePlan("base", { configEtag: " " }) },
     { plan: makePlan("applications") },
     { plan: makePlan("base", { claim: "true" }) },
     { plan: makePlan("base", { changeSet: { version: 2, partial: "base", changes: [] } }) },
@@ -258,6 +272,20 @@ test("native and malformed plan failures are unverifiable, not hidden drift, and
     assert.match(result.summary, /base: unverifiable/);
     assert.match(result.summary, /applications: drift/);
   }
+});
+
+test("partial plans with different environment ETags are unverifiable", async () => {
+  const result = await check({
+    plans: { applications: { plan: makePlan("applications", { configEtag: privateMarker }) } },
+    expectedError: /could not be verified/,
+  });
+  assert.deepEqual(result.calls, ["target", "base", "applications"]);
+  assert.match(result.summary, /base: clean/);
+  assert.match(
+    result.summary,
+    /applications: unverifiable \(environment configuration changed between native plans\)/,
+  );
+  assert.doesNotMatch(result.summary, /applications: clean/);
 });
 
 test("wrong or malformed production project token refuses all plans", async () => {

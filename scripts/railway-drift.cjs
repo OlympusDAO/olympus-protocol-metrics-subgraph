@@ -103,6 +103,7 @@ module.exports = {
 
     const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
     let directory;
+    let configEtag;
     let drift = false;
     let failed = false;
     let deferred = false;
@@ -136,6 +137,8 @@ module.exports = {
             plan?.kind !== "railway.config.plan" ||
             plan.version !== 1 ||
             plan.environmentId !== RAILWAY_ENVIRONMENT_ID ||
+            typeof plan.configEtag !== "string" ||
+            !plan.configEtag.trim() ||
             plan.changeSet?.version !== 1 ||
             (plan.changeSet.partial ?? null) !== partial ||
             (plan.claim !== undefined && typeof plan.claim !== "boolean") ||
@@ -153,6 +156,14 @@ module.exports = {
             )
           )
             throw new Error("Native plan could not be verified.");
+          if (configEtag !== undefined && configEtag !== plan.configEtag) {
+            failed = true;
+            note(
+              `${label}: unverifiable (environment configuration changed between native plans).`,
+            );
+            continue;
+          }
+          configEtag = plan.configEtag;
           const claim = plan.claim === true;
           const pending = changes.length > 0 || claim;
           drift ||= pending;
