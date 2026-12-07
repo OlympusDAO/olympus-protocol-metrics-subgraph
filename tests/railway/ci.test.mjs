@@ -131,9 +131,17 @@ test("production release checks out the exact push revision before read-only gat
     ["source", "images"].sort(),
   );
   assert.deepEqual(parse(workflow).jobs["railway-apply"].environment, {
-    name: "treasury-subgraph / production",
+    name: "production",
     deployment: false,
   });
+  const releaseSteps = parse(workflow).jobs["railway-apply"].steps.filter(
+    (step) => step.env?.RAILWAY_API_TOKEN,
+  );
+  assert.equal(releaseSteps.length, 4);
+  for (const step of releaseSteps) {
+    assert.equal(step.env.RAILWAY_PROJECT_ID, "${{ vars.RAILWAY_PROJECT_ID }}");
+    assert.equal(step.env.RAILWAY_ENVIRONMENT_ID, "${{ vars.RAILWAY_ENVIRONMENT_ID }}");
+  }
   assert(!workflow.includes("  railway-plan:"));
   assert(!workflow.includes("run-id:"));
   assert(!apply.includes("actions/upload-artifact@"));

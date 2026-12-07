@@ -57,15 +57,12 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     environment:
-      name: treasury-subgraph / production
+      name: production
       deployment: false
     concurrency:
       group: railway-infrastructure-production
       cancel-in-progress: false
       queue: max
-    env:
-      RAILWAY_PROJECT_ID: 1eff0b7c-1ab5-4f50-8c0d-29086746a17b
-      RAILWAY_ENVIRONMENT_ID: 34764411-35d7-466c-8249-612730c36c07
     permissions:
       contents: read
       actions: read
@@ -125,6 +122,8 @@ jobs:
         if: steps.eligibility.outputs.relevant == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
+          RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+          RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_DEPLOY_TOKEN }}
         with:
           script: |
@@ -134,6 +133,8 @@ jobs:
         if: steps.eligibility.outputs.relevant == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
+          RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+          RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_DEPLOY_TOKEN }}
         with:
           script: |
@@ -142,6 +143,8 @@ jobs:
         if: steps.eligibility.outputs.relevant == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
+          RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+          RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_DEPLOY_TOKEN }}
         with:
           script: |
@@ -156,6 +159,8 @@ jobs:
         if: steps.eligibility.outputs.relevant == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
+          RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+          RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_DEPLOY_TOKEN }}
           RAILWAY_CACHE_DEPLOYMENT_ID: ${{ steps.cache.outputs.deployment-id }}
         with:

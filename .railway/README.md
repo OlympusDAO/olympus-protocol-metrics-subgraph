@@ -30,10 +30,11 @@ map both branches to production.
 Live activation first requires protected production branch/environment rules
 and environment-only credentials, with repository-token fallback removed.
 Production credentials must never reach PR jobs. In GitHub environment
-`treasury-subgraph / production`, configure environment-only `RAILWAY_DEPLOY_TOKEN`.
-The job maps it to `RAILWAY_API_TOKEN` only for release steps against the exact
-project and environment IDs below. It never falls back to `RAILWAY_TOKEN`. No live
-secret, branch or environment settings are changed by these source edits.
+`production`, configure environment-only `RAILWAY_DEPLOY_TOKEN`. Set the
+environment variables `RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID` in the
+same GitHub environment to the production project and environment IDs below.
+The job maps the token to `RAILWAY_API_TOKEN` only for release steps against
+that configured target. It never falls back to `RAILWAY_TOKEN`.
 
 Verify Wait for CI on every GitHub-backed service before activation. Production
 push workflows and the infrastructure job do not automatically cancel older runs.
