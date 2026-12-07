@@ -22,10 +22,8 @@ bootstrap and again before apply, and accepts only complete native applied/noop
 results. Direct master pushes fail CI instead of bypassing IaC. Manual commands
 below cover rehearsals, maintenance and recovery.
 
-`master` is production. `develop` still exists as the GitHub default branch, but
-there is no staging/develop environment. Merging into `develop` does not release
-production. Retiring that branch and retargeting open PRs is separate work; never
-map both branches to production.
+`master` is the production and GitHub default branch. There is no staging/develop
+environment. Merging into `develop` does not release production.
 
 Live activation first requires protected production branch/environment rules
 and environment-only credentials, with repository-token fallback removed.
@@ -35,6 +33,35 @@ environment variables `RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID` in the
 same GitHub environment to the production project and environment IDs below.
 The job maps the token to `RAILWAY_API_TOKEN` only for release steps against
 that configured target. It never falls back to `RAILWAY_TOKEN`.
+
+The **Railway config drift** workflow runs daily at 00:00 UTC and can be triggered
+manually on `master`. It uses the same production environment and concurrency
+group as reconciliation. Configure `RAILWAY_TOKEN` in the GitHub `production`
+environment with a Railway project token for production. The workflow verifies
+the token's project, environment ID and exact environment name against the
+configured target before planning. It defers for an outdated revision or missing
+or pending push CI. The credential-free preflight runs outside the production
+concurrency group so it can defer while a release is waiting for Railway
+deployments. Only eligible revisions enter the queue. The planning job rechecks
+master and push CI before accessing credentials. The revision must be a reviewed
+PR merged into master before the project token is used. If push CI completed
+unsuccessfully, the drift check reports that separately and checks for unapplied
+configuration. The deployment
+credential gate is unchanged.
+It generates independent read-only plans for both partials in a private temporary
+directory, removes the plans after use, and fails if either has pending changes,
+needs an ownership claim, or cannot be verified. The drift job is
+advisory at workflow level so an unsuccessful drift check cannot cause Railway
+Wait for CI to skip an otherwise successful deployment. Check its job summary
+for the actual drift result. The release gate excludes
+only the exact same-SHA scheduled or manual drift check suites so the shared lock
+does not block reconciliation.
+The preflight and queue acquisition are not atomic. Avoid rerunning production
+CI on the same SHA while a drift plan is queued; Railway can still wait for
+that queued check if the rerun starts after preflight.
+Only change counts and pending ownership status are logged; raw plans remain
+private. Follow the native planning procedure below to investigate a failure
+before applying any changes.
 
 Verify Wait for CI on every GitHub-backed service before activation. Production
 push workflows and the infrastructure job do not automatically cancel older runs.

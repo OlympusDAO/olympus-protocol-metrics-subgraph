@@ -37,6 +37,7 @@ async function runGate(
   checks = [{ status: "completed", conclusion: "success" }],
   statuses = [],
   branchHead = "merged-release",
+  workflowRuns = [],
 ) {
   const match = workflow.match(
     / {6}- name: Wait for external checks\n[\s\S]*? {10}script: \|\n([\s\S]*?)(?=^ {6}- name:)/m,
@@ -59,6 +60,10 @@ async function runGate(
     },
     github: {
       async paginate(method, args) {
+        if (method === "workflow-runs") {
+          assert.equal(args.head_sha, "merged-release");
+          return workflowRuns;
+        }
         assert.equal(args.ref, "merged-release");
         if (method === "statuses")
           return typeof statuses === "function" ? statuses(statusReads++) : statuses;
@@ -78,6 +83,7 @@ async function runGate(
           },
         },
         actions: {
+          listWorkflowRunsForRepo: "workflow-runs",
           async getWorkflowRun(args) {
             assert.equal(args.run_id, 42);
             return { data: { check_suite_id: 100 } };
@@ -139,8 +145,8 @@ test("production release checks out the exact push revision before read-only gat
   );
   assert.equal(releaseSteps.length, 4);
   for (const step of releaseSteps) {
-    assert.equal(step.env.RAILWAY_PROJECT_ID, "${{ vars.RAILWAY_PROJECT_ID }}");
-    assert.equal(step.env.RAILWAY_ENVIRONMENT_ID, "${{ vars.RAILWAY_ENVIRONMENT_ID }}");
+    assert.equal(step.env.RAILWAY_PROJECT_ID, `\${{ vars.RAILWAY_PROJECT_ID }}`);
+    assert.equal(step.env.RAILWAY_ENVIRONMENT_ID, `\${{ vars.RAILWAY_ENVIRONMENT_ID }}`);
   }
   assert(!workflow.includes("  railway-plan:"));
   assert(!workflow.includes("run-id:"));
@@ -460,6 +466,40 @@ test("production apply excludes its own check suite without ignoring other apply
     runGate(() => [success], [ownCheck, { ...ownCheck, check_suite: { id: 101 } }, success]),
     /Timed out/,
   );
+});
+
+test("production apply excludes only same-SHA scheduled and manual drift check suites", async () => {
+  const success = { status: "completed", conclusion: "success" };
+  const runs = ["schedule", "workflow_dispatch"].map((event, index) => ({
+    head_sha: "merged-release",
+    path:
+      index === 0
+        ? ".github/workflows/railway-drift.yml@master"
+        : ".github/workflows/railway-drift.yml",
+    event,
+    check_suite_id: 201 + index,
+  }));
+  const checks = [
+    success,
+    { name: "Plan production drift", status: "queued", check_suite: { id: 201 } },
+    {
+      name: "Plan production drift",
+      status: "completed",
+      conclusion: "failure",
+      check_suite: { id: 202 },
+    },
+  ];
+  await runGate(() => [success], checks, [], "merged-release", runs);
+  for (const change of [
+    { head_sha: "older-release" },
+    { path: ".github/workflows/other.yml@master" },
+    { event: "push" },
+  ]) {
+    await assert.rejects(
+      runGate(() => [success], checks, [], "merged-release", [runs[0], { ...runs[1], ...change }]),
+      /Plan production drift: failure/,
+    );
+  }
 });
 
 test("production apply blocks failed or pending external commit statuses", async () => {
@@ -794,6 +834,7 @@ async function checkNativeApplyResult(result, options = {}) {
     advanceAfterCache = false,
     replaceAfterCache = false,
     remainingChanges = [],
+    remainingClaim = false,
   } = {
     project: "fixture-project-id",
     environment: "fixture-production-id",
@@ -919,6 +960,7 @@ async function checkNativeApplyResult(result, options = {}) {
               currentPlan = JSON.stringify({
                 kind: "railway.config.plan",
                 version: 1,
+                claim: remainingClaim,
                 changeSet: { version: 1, changes: remainingChanges },
               });
               return { status: 0 };
@@ -1146,6 +1188,10 @@ test("native CI apply requires applied/noop result and every change, never exit 
     /Application infrastructure still has pending changes/,
   );
   await assert.rejects(
+    checkNativeApplyResult({ status: "applied", changes: [] }, { remainingClaim: true }),
+    /Application infrastructure still has pending changes/,
+  );
+  await assert.rejects(
     checkNativeApplyResult({
       status: "applied",
       changes: [],
@@ -1238,4 +1284,194 @@ test("native CI planning is private, fails on missing token and retains native e
     /RAILWAY_DEPLOY_TOKEN/,
   );
   await assert.rejects(checkNativeApplyResult({}, { token: "" }), /RAILWAY_DEPLOY_TOKEN/);
+});
+
+function recordedSummary(lines) {
+  return {
+    addRaw(message) {
+      lines.push(message);
+      return this;
+    },
+    async write() {},
+  };
+}
+
+test("scheduled drift distinguishes deferred and failed master CI and rechecks before credentials", async () => {
+  const drift = parse(readFileSync(".github/workflows/railway-drift.yml", "utf8"));
+  const preflight = drift.jobs.preflight;
+  const job = drift.jobs.plan;
+  assert.deepEqual(drift.on, { schedule: [{ cron: "0 0 * * *" }], workflow_dispatch: null });
+  assert.deepEqual(drift.permissions, {
+    contents: "read",
+    actions: "read",
+    "pull-requests": "read",
+  });
+  assert.equal(drift.concurrency, undefined);
+  assert.equal(preflight.if, "github.ref == 'refs/heads/master'");
+  assert.equal(preflight.environment, undefined);
+  assert.equal(preflight.concurrency, undefined);
+  assert.equal(preflight["continue-on-error"], true);
+  assert.equal(preflight.outputs.check, `\${{ steps.release.outputs.check }}`);
+  assert.equal(job.needs, "preflight");
+  assert.equal(job.if, "needs.preflight.outputs.check == 'true'");
+  assert.deepEqual(job.environment, parse(workflow).jobs["railway-apply"].environment);
+  assert.deepEqual(job.concurrency, parse(workflow).jobs["railway-apply"].concurrency);
+  assert.equal(preflight.steps[0].run, 'test "$GITHUB_REF" = refs/heads/master');
+  const gate = preflight.steps.findIndex((step) => step.id === "release");
+  assert(gate > 0);
+  assert.equal(job["timeout-minutes"], 15);
+  assert.equal(job["continue-on-error"], true);
+  for (const step of [...preflight.steps, ...job.steps.slice(0, -1)]) {
+    assert.equal(step.env, undefined);
+  }
+  assert.equal(job.steps[0].with.ref, `\${{ github.sha }}`);
+  const target = job.steps.at(-2);
+  assert.equal(target.id, "current");
+  const check = job.steps.at(-1);
+  assert.equal(check.if, "steps.current.outputs.check == 'true'");
+  assert.deepEqual(check.env, {
+    RAILWAY_PROJECT_ID: `\${{ vars.RAILWAY_PROJECT_ID }}`,
+    RAILWAY_ENVIRONMENT_ID: `\${{ vars.RAILWAY_ENVIRONMENT_ID }}`,
+    RAILWAY_TOKEN: `\${{ secrets.RAILWAY_TOKEN }}`,
+  });
+  assert.match(check.with.script, /require\("\.\/scripts\/railway-drift\.cjs"\)\.checkDrift\(/);
+  assert.match(check.with.script, /\{ file: "\.railway\/base\.ts", partial: "base" \}/);
+  assert.match(check.with.script, /\{ file: "\.railway\/railway\.ts", partial: "applications" \}/);
+  assert.match(check.with.script, /ciFailed: \$\{\{ steps.current.outputs.ciFailed == 'true' \}\}/);
+  const reviewed = {
+    merged_at: "2026-12-01",
+    merge_commit_sha: "current-master",
+    base: { ref: "master", repo: { full_name: "fixture/fixture" } },
+  };
+  const successful = [{ status: "completed", conclusion: "success" }];
+  for (const [runs, branchHead, expected, outcome, prs = [reviewed]] of [
+    [[], "current-master", "false", "deferred"],
+    [[{ status: "queued" }], "current-master", "false", "deferred"],
+    [[{ status: "in_progress" }], "current-master", "false", "deferred"],
+    [[{ status: "completed", conclusion: "success" }], "current-master", "true", ""],
+    [[{ status: "completed", conclusion: "failure" }], "current-master", "true", ""],
+    [[{ status: "completed", conclusion: "cancelled" }], "current-master", "true", ""],
+    [[{ status: "completed", conclusion: "success" }], "newer-master", "false", "deferred"],
+    [successful, "current-master", undefined, "unverifiable", []],
+    [successful, "current-master", undefined, "unverifiable", [{ ...reviewed, merged_at: null }]],
+    [
+      successful,
+      "current-master",
+      undefined,
+      "unverifiable",
+      [{ ...reviewed, merge_commit_sha: "other" }],
+    ],
+    [
+      successful,
+      "current-master",
+      undefined,
+      "unverifiable",
+      [{ ...reviewed, base: { ...reviewed.base, ref: "develop" } }],
+    ],
+    [
+      successful,
+      "current-master",
+      undefined,
+      "unverifiable",
+      [{ ...reviewed, base: { ...reviewed.base, repo: { full_name: "other/fixture" } } }],
+    ],
+  ]) {
+    const outputs = {};
+    const lines = [];
+    const gateRun = runWorkflowGate(preflight.steps[gate].with.script, {
+      context: { repo: { owner: "fixture", repo: "fixture" }, sha: "current-master" },
+      github: {
+        async paginate(endpoint, args) {
+          assert.equal(endpoint, this.rest.repos.listPullRequestsAssociatedWithCommit);
+          assert.equal(args.commit_sha, "current-master");
+          return prs;
+        },
+        rest: {
+          actions: {
+            async listWorkflowRuns(args) {
+              assert.equal(args.workflow_id, "ci.yml");
+              assert.equal(args.head_sha, "current-master");
+              assert.equal(args.event, "push");
+              return { data: { workflow_runs: runs } };
+            },
+          },
+          repos: {
+            listPullRequestsAssociatedWithCommit() {},
+            async getBranch(args) {
+              assert.equal(args.branch, "master");
+              return { data: { commit: { sha: branchHead } } };
+            },
+          },
+        },
+      },
+      core: {
+        notice() {},
+        summary: recordedSummary(lines),
+        setOutput(name, value) {
+          outputs[name] = value;
+        },
+      },
+    });
+    if (outcome === "unverifiable") await assert.rejects(gateRun, /reviewed PR merged into master/);
+    else await gateRun;
+    assert.equal(outputs.check, expected);
+    if (outcome) assert.match(lines.join("\n"), new RegExp(outcome, "i"));
+    else assert.equal(lines.length, 0);
+  }
+  // A release can be rerun while drift waits for the lock. Re-read the status
+  // rather than assuming the preflight's completed run is still completed.
+  for (const [runs, branchHead, expected] of [
+    [successful, "current-master", true],
+    [successful, "newer-master", false],
+    [[], "current-master", false],
+    [[{ status: "queued" }], "current-master", false],
+    [[{ status: "in_progress" }], "current-master", false],
+    [[{ status: "completed", conclusion: "failure" }], "current-master", true],
+    [[{ status: "completed", conclusion: "cancelled" }], "current-master", true],
+  ]) {
+    const lines = [];
+    const outputs = {};
+    const notices = [];
+    await runWorkflowGate(target.with.script, {
+      context: { repo: {}, sha: "current-master" },
+      github: {
+        rest: {
+          actions: {
+            async listWorkflowRuns(args) {
+              assert.equal(args.workflow_id, "ci.yml");
+              assert.equal(args.head_sha, "current-master");
+              assert.equal(args.event, "push");
+              return { data: { workflow_runs: runs } };
+            },
+          },
+          repos: {
+            async getBranch() {
+              return { data: { commit: { sha: branchHead } } };
+            },
+          },
+        },
+      },
+      core: {
+        notice(message) {
+          notices.push(message);
+        },
+        summary: recordedSummary(lines),
+        setOutput(name, value) {
+          outputs[name] = value;
+        },
+      },
+    });
+    assert.equal(outputs.check, String(expected));
+    if (!expected) {
+      assert.match(lines.join("\n"), /deferred/);
+      assert.equal(outputs.ciFailed, undefined);
+    } else {
+      const failed = runs[0].conclusion !== "success";
+      assert.equal(outputs.ciFailed, String(failed));
+      assert.equal(
+        notices.some((message) => message.includes("unapplied configuration")),
+        failed,
+      );
+    }
+  }
 });

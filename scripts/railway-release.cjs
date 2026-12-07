@@ -237,9 +237,28 @@ module.exports = {
           filter: "latest",
           per_page: 100,
         });
-        // This release job cannot finish until the gate returns.
+        // Drift is read-only and shares this job's concurrency group. Exclude its exact suites.
+        const workflowRuns = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
+          ...context.repo,
+          head_sha: context.sha,
+          per_page: 100,
+        });
+        const driftSuites = new Set(
+          workflowRuns
+            .filter(
+              (run) =>
+                run.head_sha === context.sha &&
+                run.path?.split("@", 1)[0] === ".github/workflows/railway-drift.yml" &&
+                ["schedule", "workflow_dispatch"].includes(run.event) &&
+                run.check_suite_id,
+            )
+            .map((run) => run.check_suite_id),
+        );
+        // This release and any queued drift job cannot finish until this gate returns.
         const checks = reportedChecks.filter(
-          (check) => check.check_suite?.id !== currentRun.check_suite_id,
+          (check) =>
+            check.check_suite?.id !== currentRun.check_suite_id &&
+            !driftSuites.has(check.check_suite?.id),
         );
         const failedCheck = checks.find(
           (check) =>
@@ -567,9 +586,10 @@ module.exports = {
     }
     await module.exports.plan({ core, base });
     await module.exports.verify({ github, context });
-    if (readSavedPlan().changeSet.changes.length)
+    const finalPlan = readSavedPlan();
+    if (finalPlan.changeSet.changes.length || finalPlan.claim === true)
       throw new Error(
-        `${base ? "Base" : "Application"} infrastructure still has pending changes after apply. Verify the target before any retry.`,
+        `${base ? "Base" : "Application"} infrastructure still has pending changes or an ownership claim after apply. Verify the target before any retry.`,
       );
     core.info(
       "Native apply result and fresh plan verified. Complete HTTP/TCP inventory remains required.",
