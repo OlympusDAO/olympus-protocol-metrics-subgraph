@@ -630,6 +630,8 @@ test("the release admits only the healthy deployment from the exact cache source
   } = {}) {
     const calls = [];
     let polled = false;
+    let inactiveSnapshotReturned = false;
+    let activeSnapshotReturned = false;
     const sandbox = {
       context: { repo: {}, sha: "exact-merge" },
       github: {
@@ -649,6 +651,7 @@ test("the release admits only the healthy deployment from the exact cache source
       core: {
         info() {},
         setOutput(key, value) {
+          assert(activeSnapshotReturned, "deployment must be active before publishing its ID");
           calls.push([key, value]);
         },
       },
@@ -695,7 +698,9 @@ test("the release admits only the healthy deployment from the exact cache source
               activeUnavailable = false;
               return { status: 1 };
             }
-            const data = args[1].includes("deployment(id:")
+            const deploymentQuery = args[1].includes("deployment(id:");
+            const deploymentActive = polled && inactiveSnapshotReturned;
+            const data = deploymentQuery
               ? {
                   deployment: {
                     id: "uploaded-cache",
@@ -707,10 +712,12 @@ test("the release admits only the healthy deployment from the exact cache source
               : cacheSnapshot(
                   "fixture-project",
                   "fixture-env",
-                  polled ? "uploaded-cache" : "old-cache",
+                  deploymentActive ? "uploaded-cache" : "old-cache",
                   healthcheckPath,
                 );
             if (data.deployment) polled = true;
+            else if (deploymentActive) activeSnapshotReturned = true;
+            else if (polled) inactiveSnapshotReturned = true;
             return { status: 0, stdout: JSON.stringify({ data }) };
           },
         };
@@ -777,6 +784,8 @@ async function checkNativeApplyResult(result, options = {}) {
     activeCache = "verified-cache",
     activeUnavailable = false,
     advanceAfterCache = false,
+    replaceAfterCache = false,
+    remainingChanges = [],
   } = {
     project: "fixture-project-id",
     environment: "fixture-production-id",
@@ -790,6 +799,8 @@ async function checkNativeApplyResult(result, options = {}) {
   );
   let branchChecked = false;
   let cacheChecked = false;
+  let cacheReplaced = false;
+  let currentPlan = savedPlan;
   let privateUmask = false;
   const privateMarker = "fixture-private-output-do-not-log";
   const logs = [];
@@ -807,6 +818,7 @@ async function checkNativeApplyResult(result, options = {}) {
               if (branchError) throw new Error("fixture branch unavailable");
               branchChecked = true;
               const sha = advanceAfterCache && cacheChecked ? "newer-release" : branchHead;
+              if (replaceAfterCache && cacheChecked) cacheReplaced = true;
               return { data: { commit: { sha } } };
             },
           },
@@ -839,7 +851,7 @@ async function checkNativeApplyResult(result, options = {}) {
             readFileSync(path, encoding) {
               assert.equal(path, "/fixture-private/railway-plan.json");
               assert.equal(encoding, "utf8");
-              return savedPlan;
+              return currentPlan;
             },
           };
         assert.equal(name, "node:child_process");
@@ -854,19 +866,26 @@ async function checkNativeApplyResult(result, options = {}) {
               cacheChecked = true;
               return {
                 status: 0,
-                stdout: JSON.stringify({ data: cacheSnapshot(project, environment, activeCache) }),
+                stdout: JSON.stringify({
+                  data: cacheSnapshot(
+                    project,
+                    environment,
+                    cacheReplaced ? "older-cache" : activeCache,
+                  ),
+                }),
               };
             }
-            if (operation === "deployPlan") {
+            if (args[1] === "apply") {
               assert(branchChecked, "master must be checked before native apply");
               assert.equal(branchHead, "merged-release");
+              assert(!cacheReplaced, "apply must reject a replaced cache");
             }
-            if (operation === "plan")
+            if (args[1] === "plan")
               assert(privateUmask, "plan files must be private before native write");
             assert.equal(
               JSON.stringify(args),
               JSON.stringify(
-                operation === "deployPlan"
+                args[1] === "apply"
                   ? [
                       "config",
                       "apply",
@@ -888,6 +907,14 @@ async function checkNativeApplyResult(result, options = {}) {
               ),
             );
             assert.equal(JSON.stringify(options.stdio), '["ignore","pipe","pipe"]');
+            if (operation === "deployPlan" && args[1] === "plan") {
+              currentPlan = JSON.stringify({
+                kind: "railway.config.plan",
+                version: 1,
+                changeSet: { version: 1, changes: remainingChanges },
+              });
+              return { status: 0 };
+            }
             return {
               status: exitCode,
               error,
@@ -899,7 +926,7 @@ async function checkNativeApplyResult(result, options = {}) {
       },
     };
     await releaseModule(sandbox)[operation](sandbox);
-    assert.equal(logs.length, 1);
+    assert.equal(logs.length, operation === "deployPlan" ? 2 : 1);
   } catch (failure) {
     assert(!failure.message.includes(privateMarker));
     throw failure;
@@ -914,6 +941,10 @@ test("native apply rechecks master before sending the saved plan", async () => {
   await checkNativeApplyResult(result, { activeUnavailable: true });
   await assert.rejects(checkNativeApplyResult(result, { branchHead: "newer-release" }), /advanced/);
   await assert.rejects(checkNativeApplyResult(result, { advanceAfterCache: true }), /advanced/);
+  await assert.rejects(
+    checkNativeApplyResult(result, { replaceAfterCache: true }),
+    /no longer active/,
+  );
   await assert.rejects(checkNativeApplyResult(result, { branchError: true }), /branch unavailable/);
   await assert.rejects(
     checkNativeApplyResult(result, { activeCache: "older-cache" }),
@@ -1029,6 +1060,10 @@ test("production apply provisions planned buckets and verifies a fresh plan befo
             }
             calls.push(args[1]);
             if (args[1] === "plan") {
+              assert.deepEqual(
+                [...args.slice(0, 4)],
+                ["config", "plan", "--file", ".railway/base.ts"],
+              );
               changes = [];
               if (stillMissing) changes.push(create);
               if (drifted)
@@ -1069,6 +1104,8 @@ test("production apply provisions planned buckets and verifies a fresh plan befo
         "plan",
         "verify master",
         "apply",
+        "plan",
+        "verify master",
       ]);
     }
   }
@@ -1089,6 +1126,17 @@ test("native CI apply requires applied/noop result and every change, never exit 
     changes: [{ status: "applied" }, { status: "noop" }],
   });
   await checkNativeApplyResult({ status: "noop", changes: [] });
+  const pending = { kind: "variable.set", address: "service.indexer" };
+  await assert.rejects(
+    checkNativeApplyResult(
+      { status: "applied", changes: [{ status: "applied" }] },
+      {
+        savedPlan: JSON.stringify({ changeSet: { changes: [pending] } }),
+        remainingChanges: [pending],
+      },
+    ),
+    /Application infrastructure still has pending changes/,
+  );
   await assert.rejects(
     checkNativeApplyResult({
       status: "applied",

@@ -61,7 +61,7 @@ func (s *HttpServer) handleReleaseHealth(w http.ResponseWriter) {
 func probeCacheDatabase() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	connection, err := pgx.Connect(ctx, os.Getenv("RPC_CACHE_DATABASE_URL"))
+	connection, err := pgx.Connect(ctx, strings.TrimSpace(os.Getenv("RPC_CACHE_DATABASE_URL")))
 	if err != nil {
 		return false
 	}

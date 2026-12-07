@@ -225,9 +225,10 @@ chmod 600 railway-plan.json
    ```
 
    Verify that the new deployment becomes active. Verify that `/release-health`
-   returns HTTP 204 in the copy. It checks the cache database and all seven
-   archive routes inside the cache container. If the check fails, stop before
-   the application apply.
+   returns HTTP 204 in the copy. The first successful probe checks the cache
+   database and all seven archive routes inside the container. Later 204
+   responses confirm this earlier activation check. If activation fails, stop
+   before the application apply.
 5. [Guard indexer startup](#guard-indexer-startup) and complete the
    [Config File cutover](#move-existing-services-from-config-as-code-to-iac) in the copy.
    [Prepare Envio storage](#prepare-envio-319-storage). Plan and apply the
@@ -545,7 +546,8 @@ the preview rehearsal are complete. CI must follow this order.
    The check verifies the cache database and reads historical state through
    every eRPC route. It bypasses cached results.
 4. Plan the `applications` partial. Verify that the checked cache deployment is
-   still active before applying. This switches the indexer to eRPC.
+   still active immediately before applying. This switches the indexer to eRPC.
+   Verify that a fresh application plan is empty.
 
 After CI completes, check the active deployments in Railway.
 [Release the startup guard](#release-the-startup-guard).

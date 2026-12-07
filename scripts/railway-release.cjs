@@ -325,10 +325,6 @@ module.exports = {
     await module.exports.plan(stage);
     await module.exports.verify(stage);
     await module.exports.deployPlan(stage);
-    await module.exports.plan(stage);
-    await module.exports.verify(stage);
-    if (readSavedPlan().changeSet.changes.length)
-      throw new Error("Base infrastructure still has pending changes after apply.");
   },
   async deployCache({ github, context, core }) {
     const { mkdirSync, mkdtempSync, rmSync } = require("node:fs");
@@ -516,6 +512,10 @@ module.exports = {
           "The verified cache deployment is no longer active or could not be confirmed; refusing application apply.",
         );
       await verifyCurrentMaster({ github, context });
+      if (cacheDeploymentActive(deploymentId) !== true)
+        throw new Error(
+          "The verified cache deployment is no longer active or could not be confirmed; refusing application apply.",
+        );
     }
     // Native 5.75 saved-plan apply can exit zero on failed/partial results.
     // Keep both streams private: outputs/diagnostics can contain secrets.
@@ -565,8 +565,14 @@ module.exports = {
       if (result.changes.length !== 0 || savedPlan.changeSet.changes.length !== 0)
         throw new Error("Native Railway no-op requires an empty saved plan and empty result.");
     }
+    await module.exports.plan({ core, base });
+    await module.exports.verify({ github, context });
+    if (readSavedPlan().changeSet.changes.length)
+      throw new Error(
+        `${base ? "Base" : "Application"} infrastructure still has pending changes after apply. Verify the target before any retry.`,
+      );
     core.info(
-      "Native apply result accepted. Deployment acceptance still requires a fresh read-only plan and complete HTTP/TCP inventory.",
+      "Native apply result and fresh plan verified. Complete HTTP/TCP inventory remains required.",
     );
   },
 };

@@ -176,7 +176,7 @@ test("eRPC persists finalized calls across process restarts and bypasses volatil
       : []),
     "-p", "127.0.0.1::4000",
     "-p", "127.0.0.1::4001",
-    "-e", `RPC_CACHE_DATABASE_URL=postgresql://postgres:cache-fixture@${postgres}:5432/postgres`,
+    "-e", `RPC_CACHE_DATABASE_URL= postgresql://postgres:cache-fixture@${postgres}:5432/postgres `,
     ...chains.flatMap((chain) => {
       const host = runtime === "podman" ? "host.containers.internal" : "host.docker.internal";
       const endpoint = `http://${host}:${upstream.address().port}/${chain}`;
