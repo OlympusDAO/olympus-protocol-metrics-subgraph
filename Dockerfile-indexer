@@ -8,7 +8,7 @@ ENV PATH=/pnpm:$PATH
 WORKDIR /app
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends --only-upgrade apt libapt-pkg6.0 libgcrypt20 libgnutls30 libpam-modules libpam-modules-bin libpam-runtime libpam0g libpcre2-8-0 libzstd1 perl-base zlib1g \
+  && apt-get install -y --no-install-recommends --only-upgrade apt libapt-pkg6.0 libc-bin libc6 libgcrypt20 libgnutls30 libpam-modules libpam-modules-bin libpam-runtime libpam0g libpcre2-8-0 libzstd1 perl-base zlib1g \
   && apt-get install -y --no-install-recommends ca-certificates postgresql-client-15 tini=0.19.0-1+b3 \
   && rm -rf /var/lib/apt/lists/*
 

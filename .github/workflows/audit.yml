@@ -6,7 +6,7 @@ on:
     branches: [master]
   workflow_dispatch:
   schedule:
-    - cron: "0 0 * * 1"
+    - cron: "0 0 * * *"
 
 concurrency:
   group: dependency-audit-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}

@@ -98,7 +98,7 @@ offline codegen; Tests builds artifacts first in its isolated checkout. The dedi
 Dependency Audit PR workflow owns the moderate+ audit. Same-repository PRs use
 the pinned pnpm audit action for findings and comments; fork PRs skip the entire
 job before checkout or token use. Non-PR runs use native `pnpm audit`, including
-the Monday 00:00 UTC schedule shared by all three protocol repositories.
+the daily 00:00 UTC schedule.
 Local source validation still includes the audit.
 
 Image CI has six independent matrix cells with separate native build, image

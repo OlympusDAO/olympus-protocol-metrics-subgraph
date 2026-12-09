@@ -259,6 +259,7 @@ test("production release checks out the exact push revision before read-only gat
   }
   const audit = readFileSync(".github/workflows/audit.yml", "utf8");
   assert.equal(parse(audit).jobs.audit.name, "Dependency audit");
+  assert.deepEqual(parse(audit).on.schedule, [{ cron: "0 0 * * *" }]);
   assert.match(audit, /^ {2}push:\n {4}branches: \[master\]$/m);
   assert(!audit.includes("workflow_call:"));
   assert(!ci.includes("uses: ./.github/workflows/audit.yml"));
