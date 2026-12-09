@@ -252,6 +252,7 @@ test("production release checks out the exact push revision before read-only gat
     assert.equal(declaration.if, "github.event_name != 'pull_request'");
     assert.equal(declaration.uses, `./.github/workflows/${path}`);
     const reusable = readFileSync(`.github/workflows/${path}`, "utf8");
+    assert.deepEqual(parse(reusable).on.schedule, [{ cron: "0 0 * * *" }]);
     assert.match(reusable, /^ {2}workflow_call:$/m);
     assert.match(reusable, /^ {2}pull_request:$/m);
     assert(!/^ {2}push:/m.test(reusable));

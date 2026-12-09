@@ -92,7 +92,7 @@ fixed diagnostic, never its value. Validate optional values when supplied.
 ## Maintenance conventions
 
 - Configure Dependabot daily with `open-pull-requests-limit: 0`: security updates only, no routine version-update PRs.
-- Schedule weekly image security scans for Monday at 00:00 UTC.
+- Schedule dependency audits and image security scans daily at 00:00 UTC.
 - Write documentation as the current repository contract; avoid temporary phrases such as “this branch”.
 - Keep Markdown table cells unpadded to avoid alignment-only churn.
 - Use the existing Biome package.json sorting action for manifest keys.

@@ -101,8 +101,9 @@ job before checkout or token use. Non-PR runs use native `pnpm audit`, including
 the daily 00:00 UTC schedule.
 Local source validation still includes the audit.
 
-Image CI has six independent matrix cells with separate native build, image
-scan and Dockerfile-check steps and a 45-minute timeout. PRs run it directly;
+Image CI runs daily at 00:00 UTC and has six independent matrix cells with
+separate native build, image scan and Dockerfile-check steps and a 45-minute
+timeout. PRs run it directly;
 non-PR source CI calls the reusable workflow, avoiding duplicate push builds.
 Superseded PR source/image runs are cancelled independently. The RPC cache + integration cell builds five
 companions using the existing build scripts, then runs the full integration
