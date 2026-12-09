@@ -21,6 +21,7 @@ in [security posture](security-posture.md#shared-tooling-and-intentional-differe
 | `pnpm run test` | Run all ordinary suites, including the monitor CLI tests against its compiled entry point. Prepare codegen and build artifacts first. |
 | `pnpm run validate` | Frozen install → runtime versions → codegen → check → typecheck → build → tests → moderate dependency audit. Does not use Docker. |
 | `pnpm run validate:images` | Build and scan the six repository-owned application images and Dockerfiles. Record Railway PostgreSQL as advisory-provider/not-run and explicit local/historical exclusions; no provider or fixture pulls/scans. |
+| `pnpm run scan:docker:unfixed -- <service>` | Report unfixed medium-or-higher vulnerabilities in an existing owned image; findings do not fail the command, but scanner errors do. |
 | `pnpm scan:docker:provider` | Optional advisory scan of configured Railway PostgreSQL template images only; no app builds or local fixtures. Vulnerabilities do not fail the command; registry/scanner errors do. |
 | `pnpm run test:integration` | Use the built images to check persistent cache hits, cache restart, real indexer restart and manual reset isolation, template PostgreSQL TLS/data path, compiled API/publisher behavior and Hasura health. |
 | `pnpm run validate:all` | Run all three groups, collecting failures without suppressing the remaining groups. |
@@ -103,8 +104,14 @@ Local source validation still includes the audit.
 
 Image CI runs daily at 00:00 UTC and has six independent matrix cells with
 separate native build, image scan and Dockerfile-check steps and a 45-minute
-timeout. PRs run it directly;
-non-PR source CI calls the reusable workflow, avoiding duplicate push builds.
+timeout. The PR advisory workflow and release CI call the same image workflow,
+avoiding duplicate builds. The blocking scan retains the root Trivy
+`ignore-unfixed` policy. A separate vulnerability-only scan reports unfixed
+medium-or-higher findings to the job summary at exit zero; scanner errors fail
+the image job. The PR workflow collects bounded same-run image reports and
+updates one advisory comment only for the current same-repository PR. Missing
+or failed reports are marked incomplete. The comment job has no checkout or
+production credentials; it cannot block release.
 Superseded PR source/image runs are cancelled independently. The RPC cache + integration cell builds five
 companions using the existing build scripts, then runs the full integration
 suite even after scan failures if all its builds succeeded. This is eleven builds

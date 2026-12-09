@@ -46,7 +46,7 @@ jobs:
         run: pnpm run ${{ matrix.command }}
   images:
     name: Release images and integration
-    # PRs run the standalone image workflow; this call gates release commits.
+    # The PR advisory wrapper calls the same image workflow; this call gates release commits.
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/security-scan.yml
 

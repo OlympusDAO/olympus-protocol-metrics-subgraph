@@ -254,7 +254,15 @@ test("production release checks out the exact push revision before read-only gat
     const reusable = readFileSync(`.github/workflows/${path}`, "utf8");
     assert.deepEqual(parse(reusable).on.schedule, [{ cron: "0 0 * * *" }]);
     assert.match(reusable, /^ {2}workflow_call:$/m);
-    assert.match(reusable, /^ {2}pull_request:$/m);
+    assert(!/^ {2}pull_request:/m.test(reusable));
+    assert.equal(
+      parse(reusable).on.workflow_call.outputs["expected-reports"].value,
+      `\${{ jobs.images.outputs.expected-reports }}`,
+    );
+    assert.equal(
+      parse(reusable).jobs.images.outputs["expected-reports"],
+      `\${{ strategy.job-total }}`,
+    );
     assert(!/^ {2}push:/m.test(reusable));
     assert(!reusable.includes(`group: \${{ github.workflow }}`));
   }

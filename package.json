@@ -37,6 +37,7 @@
     "publish:compose": "INDEXER_DEPLOYMENT_ID=$(git rev-parse HEAD) docker compose --profile publish run --build --rm --no-deps metrics-publisher",
     "scan:docker": "mise exec -- trivy image --image-config-scanners secret --severity MEDIUM,HIGH,CRITICAL --exit-code 1",
     "scan:docker:provider": "node scripts/validate.mjs provider",
+    "scan:docker:unfixed": "node scripts/scan-unfixed-image.mjs",
     "start:indexer": "pnpm --dir apps/indexer start",
     "test": "pnpm test:root && pnpm test:artifacts && pnpm test:client && pnpm test:metrics-api && pnpm test:metrics-publisher && pnpm test:indexer && pnpm test:indexer-monitor",
     "test:artifacts": "vitest run packages/metrics-artifacts/tests",

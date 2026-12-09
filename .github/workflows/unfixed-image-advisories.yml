@@ -1,0 +1,78 @@
+name: Unfixed image advisories
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: unfixed-image-advisory-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  images:
+    name: Image checks
+    permissions:
+      contents: read
+    uses: ./.github/workflows/security-scan.yml
+
+  comment:
+    name: Unfixed vulnerability comment
+    needs: images
+    if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Collect advisory reports
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: unfixed-image-*
+          path: ${{ runner.temp }}/unfixed-reports
+          merge-multiple: true
+      - name: Verify current PR head and report status
+        id: report
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          REPORT_DIRECTORY: ${{ runner.temp }}/unfixed-reports
+          DOWNLOAD_RESULT: ${{ steps.download.outcome }}
+          IMAGE_RESULT: ${{ needs.images.result }}
+          EXPECTED_REPORTS: ${{ needs.images.outputs.expected-reports }}
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const {data: current} = await github.rest.pulls.get({...context.repo, pull_number: pr.number});
+            if (current.state !== "open" || current.head.sha !== pr.head.sha || current.head.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}`) return;
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = process.env.REPORT_DIRECTORY;
+            const downloaded = process.env.DOWNLOAD_RESULT === "success";
+            const files = downloaded && fs.existsSync(dir) ? fs.readdirSync(dir, {withFileTypes: true}).filter(file => file.isFile() && /^unfixed-[a-z-]+\.md$/.test(file.name)) : [];
+            const findings = files.some(file => fs.readFileSync(path.join(dir, file.name), "utf8").includes("Trivy reported unfixed vulnerabilities."));
+            core.setOutput("current", "true");
+            core.setOutput("only_update", !findings);
+            core.setOutput("report_path", downloaded ? path.join(dir, "unfixed-*.md") : path.join(path.dirname(dir), "no-unfixed-reports", "*.md"));
+            const incomplete = process.env.IMAGE_RESULT !== "success" || !downloaded || !files.length || files.length !== Number(process.env.EXPECTED_REPORTS);
+            core.setOutput("incomplete", incomplete ? "Some image checks failed or advisory reports are unavailable. See the image jobs for details." : "");
+      - name: Update advisory PR comment
+        if: steps.report.outputs.current == 'true'
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        with:
+          header: unfixed-image-advisories
+          only_update: ${{ steps.report.outputs.only_update }}
+          path: ${{ steps.report.outputs.report_path }}
+          follow_symbolic_links: false
+          message: |
+            ## Unfixed image vulnerabilities (advisory)
+
+            These findings have no available fix and do not block CI or release.
+            PR head: `${{ github.event.pull_request.head.sha }}`. Scanned merge commit: `${{ github.sha }}`. [Full image reports](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+
+            ${{ steps.report.outputs.incomplete }}
+
+            {{{content}}}
