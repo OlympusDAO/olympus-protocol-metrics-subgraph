@@ -1,0 +1,137 @@
+# Compare live Railway settings with IaC. CI applies reviewed master merges;
+# this read-only job reports dashboard edits and unapplied repository changes.
+# Live drift is checked on a schedule rather than used as a PR deployment gate.
+
+name: Railway config drift
+
+on:
+  schedule:
+    # Daily. Drift here comes from someone editing the dashboard or from an
+    # unapplied merge, neither of which needs catching within the hour.
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  # Finish immediately if a release is pending. A queued drift job would
+  # otherwise keep Railway Wait for CI pending while that release holds the lock.
+  preflight:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Drift is advisory; Railway Wait for CI also observes this workflow's conclusion.
+    continue-on-error: true
+    outputs:
+      check: ${{ steps.release.outputs.check }}
+    steps:
+      # GitHub expression equality ignores case; this check does not.
+      - name: Require exact master ref
+        run: test "$GITHUB_REF" = refs/heads/master
+
+      - name: Defer drift during production reconciliation
+        id: release
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            // Never grant a checked-out revision its own credential eligibility.
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              ...context.repo,
+              workflow_id: "ci.yml",
+              head_sha: context.sha,
+              event: "push",
+              per_page: 1,
+            });
+            const { data: master } = await github.rest.repos.getBranch({
+              ...context.repo,
+              branch: "master",
+            });
+            const run = data.workflow_runs[0];
+            if (master.commit.sha !== context.sha || run?.status !== "completed") {
+              core.setOutput("check", "false");
+              const message = "Drift check deferred for pending reconciliation or an outdated revision.";
+              core.notice(message);
+              await core.summary.addRaw(`## Railway configuration drift\n\n${message}\n`).write();
+              return;
+            }
+            const prs = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {
+              ...context.repo, commit_sha: context.sha, per_page: 100,
+            });
+            if (!prs.some(pr => pr.merged_at && pr.merge_commit_sha === context.sha &&
+                pr.base.ref === "master" && pr.base.repo?.full_name === `${context.repo.owner}/${context.repo.repo}`)) {
+              await core.summary.addRaw("## Railway configuration drift\n\nUnverifiable: current master is not a reviewed merged commit.\n").write();
+              throw new Error("Drift credentials require a reviewed PR merged into master.");
+            }
+            core.setOutput("check", "true");
+
+  plan:
+    needs: preflight
+    if: needs.preflight.outputs.check == 'true'
+    environment:
+      name: production
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Drift is advisory; Railway Wait for CI also observes this workflow's conclusion.
+    continue-on-error: true
+    concurrency:
+      group: railway-infrastructure-production
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      # Installs the locked tools and the `railway` SDK that
+      # `.railway/railway.ts` imports. The CLI evaluates the authoring file, so
+      # without this the plan aborts with "the Railway TypeScript SDK is not
+      # installed" rather than reporting drift.
+      - name: Bootstrap
+        uses: ./.github/actions/bootstrap
+
+      - name: Recheck master and push CI before credential access
+        id: current
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              ...context.repo,
+              workflow_id: "ci.yml",
+              head_sha: context.sha,
+              event: "push",
+              per_page: 1,
+            });
+            const { data: master } = await github.rest.repos.getBranch({ ...context.repo, branch: "master" });
+            const run = data.workflow_runs[0];
+            const check = master.commit.sha === context.sha && run?.status === "completed";
+            core.setOutput("check", String(check));
+            if (!check) {
+              const message = "Drift check deferred for pending reconciliation or an outdated revision.";
+              core.notice(message);
+              await core.summary.addRaw(`## Railway configuration drift\n\n${message}\n`).write();
+              return;
+            }
+            core.setOutput("ciFailed", String(run.conclusion !== "success"));
+            if (run.conclusion !== "success") core.notice("Production CI completed without success; checking for unapplied configuration.");
+
+      - name: Plan against the live environment
+        if: steps.current.outputs.check == 'true'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+          RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
+        with:
+          script: |
+            await require("./scripts/railway-drift.cjs").checkDrift({
+              github, context, core, ciFailed: ${{ steps.current.outputs.ciFailed == 'true' }},
+              plans: [
+                { file: ".railway/base.ts", partial: "base" },
+                { file: ".railway/railway.ts", partial: "applications" },
+              ],
+            });

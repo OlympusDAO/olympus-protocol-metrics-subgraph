@@ -28,7 +28,6 @@ const URL_ENV_VARS = [
   "ENVIO_ETHEREUM_RPC_URL",
 ] as const;
 
-const POSITIVE_INTEGER_ENV_VARS = ["ENVIO_PG_PORT"] as const;
 const OPTIONAL_POSITIVE_INTEGER_ENV_VARS = ["ENVIO_INDEXER_PORT", "PORT"] as const;
 
 export function validateIndexerEnv(env: NodeJS.ProcessEnv): void {
@@ -42,13 +41,9 @@ export function validateIndexerEnv(env: NodeJS.ProcessEnv): void {
     throw new Error(`Invalid URL environment variables: ${invalidUrls.join(", ")}`);
   }
 
-  const invalidIntegers = POSITIVE_INTEGER_ENV_VARS.filter(
-    (name) => !isPositiveInteger(env[name] ?? ""),
-  );
-  if (invalidIntegers.length > 0) {
-    throw new Error(
-      `Invalid positive integer environment variables: ${invalidIntegers.join(", ")}`,
-    );
+  const databasePort = Number(env.ENVIO_PG_PORT);
+  if (!Number.isInteger(databasePort) || databasePort < 1 || databasePort > 65_535) {
+    throw new Error("Invalid TCP port environment variable: ENVIO_PG_PORT");
   }
 
   const invalidOptionalIntegers = OPTIONAL_POSITIVE_INTEGER_ENV_VARS.filter(
@@ -97,7 +92,7 @@ function isPositiveInteger(value: string): boolean {
   return Number.isInteger(parsed) && parsed > 0;
 }
 
-function isRailwayRuntime(env: NodeJS.ProcessEnv): boolean {
+export function isRailwayRuntime(env: NodeJS.ProcessEnv): boolean {
   return Object.entries(env).some(([key, value]) => key.startsWith("RAILWAY_") && !isBlank(value));
 }
 
