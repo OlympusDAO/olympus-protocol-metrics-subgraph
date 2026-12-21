@@ -402,3 +402,22 @@ describe("Robinhood snapshot integration", () => {
     expect(aggregateAcrossChains("2026-09-17", []).chainsMissing).toContain(4663);
   });
 });
+
+test("MUSDep values 18-decimal USDe claims separately from live shares", () => {
+  const values = valueMellowPosition(
+    {
+      shares: "1000000000000000000",
+      priceD18: "800000000000000000",
+      reportTimestamp: NOW,
+      suspicious: false,
+      requests: [{ timestamp: NOW, shares: "0", assets: "2500000000000000000", isClaimable: true }],
+    },
+    NOW,
+    NOW,
+    18,
+  );
+  expect(values.rate.toFixed()).toBe("1.25");
+  expect(values.fixedAssets.toFixed()).toBe("2.5");
+  expect(values.claimableAssets.toFixed()).toBe("2.5");
+  expect(values.pendingShares.toFixed()).toBe("0");
+});

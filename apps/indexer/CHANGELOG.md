@@ -2,6 +2,10 @@
 
 All notable changes to this package will be documented in this file. Dates are displayed in UTC.
 
+## [v0.4.1]
+
+- Track Ethereum MUSDep vault shares and OHM-sUSDe V3 treasury positions.
+
 ## [v0.4.0]
 
 - Upgrade Envio to 3.19.0 with native startup compatibility checks and TypeScript 7 CLI handler checks.

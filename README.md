@@ -192,6 +192,35 @@ pnpm exec tsx scripts/parity-diff.ts \
 CSV-style output, one line per (date, field) divergence beyond the
 tolerance (default 0 — exact match).
 
+## Ethereum Treasury Positions: Mellow USDe+ and OHM/sUSDe
+
+These positions appear separately in treasury snapshots because they represent
+different claims on assets. A Mellow share represents a claim on the vault.
+A Uniswap position represents the Treasury’s share of liquidity in a pool.
+
+### Mellow USDe+ (MUSDep)
+
+When the Treasury deposits USDe, the indexer values its MUSDep shares using
+Mellow’s oracle and the USD price of USDe. It does not assume one share is
+worth one dollar. Both MUSDep and USDe use 18 decimals.
+
+During redemption, the indexer values pending shares at the vault’s reported
+rate until the queue fixes the amount of USDe owed. It then counts that claim
+instead of the pending shares. Once claimed, the USDe appears in the wallet
+balance. Each stage contributes value only once.
+
+Vault shares and outstanding claims contribute to treasury market value but
+remain provisionally excluded from liquid backing until the exit criteria in
+the [asset liquidity rubric](docs/asset-liquidity-rubric.md) are verified.
+
+### OHM/sUSDe on Uniswap V3
+
+Starting at Ethereum block 26,545,939, the indexer tracks Treasury-owned NFTs
+in the OHM/sUSDe 0.30% pool. It aggregates matching positions, not the entire
+pool, and reports their full value and their value excluding OHM. The latter
+keeps the protocol’s own OHM out of backing. The pool is not an OHM price
+source, and the reported position value does not measure executable trade depth.
+
 ## Robinhood Mellow USDG vault
 
 See [accounting and deployment evidence](docs/robinhood-mellow-integration.md).

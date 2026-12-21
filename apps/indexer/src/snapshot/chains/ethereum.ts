@@ -158,6 +158,8 @@ const ERC20_SDAI = addr("0x83F20F44975D03b1b09e64809B757c47f942BEeA");
 const ERC20_ENA = addr("0x57e114b691db790c35207b2e685d4a43181e6061");
 const ERC20_SENA = addr("0x8be3460a480c80728a8c4d7a5d5303c85ba7b3b9");
 const LP_UNISWAP_V3_ENA_WETH = addr("0xc3db44adc1fcdfd5671f555236eae49f4a8eea18");
+const ERC20_MUSDEP = addr("0x31430a47071859cb1a9721166a41ec7588eae7f6");
+const ERC20_MUSDEP_BLOCK = 26_427_747;
 const ERC20_SUSDE = addr("0x9D39A5DE30e57443BfF2A8307A4256c8797A3497");
 const ERC20_SUSDS = addr("0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD");
 // Real Gauntlet Olympus sUSDS Vault — ERC4626 on Ethereum. The earlier
@@ -332,6 +334,7 @@ const AURA_VAULT_OHM_WSTETH = addr("0x636024f9ddef77e625161b2ccf3a2adfbfad3615")
 
 const LP_UNISWAP_V3_WETH_OHM = addr("0x88051b0eea095007d3bef21ab287be961f3d8598");
 const LP_UNISWAP_V3_WETH_OHM_ONE_PERCENT = addr("0x584eC2562b937C4AC0452184D8d83346382B5D3a");
+const LP_UNISWAP_V3_OHM_SUSDE = addr("0xb7b56800403618db5a7182abf5caca434f61b99f");
 const LP_UNISWAP_V3_OHM_SUSDS = addr("0x0858e2B0F9D75f7300B38D64482aC2C8DF06a755");
 const LP_UNISWAP_V3_WETH_WSTETH = addr("0x109830a1aaad605bbf02a9dfa7b0b92ec2fb7daa");
 const LP_UNISWAP_V3_WEETH_WETH = addr("0x202A6012894Ae5c288eA824cbc8A9bfb26A49b93");
@@ -457,6 +460,7 @@ const names: Record<string, string> = {
   [ERC20_SDAI]: "Savings DAI",
   [ERC20_ENA]: "Ethena",
   [ERC20_SENA]: "Staked ENA",
+  [ERC20_MUSDEP]: "Mellow USDe+ (MUSDep)",
   [ERC20_SUSDE]: "Staked USDe",
   [ERC20_SUSDS]: "Savings USDS",
   [ERC20_GAUNTLET_SUSDS_VAULT]: "Gauntlet sUSDS Vault",
@@ -514,6 +518,7 @@ const names: Record<string, string> = {
   [LP_UNISWAP_V3_WETH_BTRFLY_V2]: "UniswapV3 WETH-BTRFLY V2",
   [LP_UNISWAP_V3_WETH_OHM]: "UniswapV3 0.3% WETH-OHM",
   [LP_UNISWAP_V3_WETH_OHM_ONE_PERCENT]: "UniswapV3 1% WETH-OHM",
+  [LP_UNISWAP_V3_OHM_SUSDE]: "UniswapV3 OHM-sUSDe",
   [LP_UNISWAP_V3_OHM_SUSDS]: "UniswapV3 OHM-sUSDS",
   [LP_UNISWAP_V3_WETH_WSTETH]: "UniswapV3 WETH-wstETH",
 };
@@ -529,6 +534,7 @@ const abbreviations: Record<string, string> = {
   [ERC20_SDAI]: "sDAI",
   [ERC20_ENA]: "ENA",
   [ERC20_SENA]: "sENA",
+  [ERC20_MUSDEP]: "MUSDep",
   [ERC20_SUSDE]: "sUSDe",
   [ERC20_SUSDS]: "sUSDS",
   [ERC20_GAUNTLET_SUSDS_VAULT]: "gtSUSDS",
@@ -604,10 +610,19 @@ const univ3OhmSusds: LiquidityHandler = {
   startBlock: LP_UNISWAP_V3_OHM_SUSDS_BLOCK,
 };
 
+const univ3OhmSusde: LiquidityHandler = {
+  kind: "univ3",
+  tokens: [ERC20_OHM_V2, ERC20_SUSDE],
+  id: LP_UNISWAP_V3_OHM_SUSDE,
+  fee: 3000,
+  startBlock: 26_545_939,
+};
+
 const ownedLiquidityHandlers: LiquidityHandler[] = [
   univ3WethOhm,
   univ3WethOhmOnePercent,
   univ3OhmSusds,
+  univ3OhmSusde,
 ];
 
 // Cooler Loans clearinghouses. Each clearinghouse's principal receivable is
@@ -1548,6 +1563,14 @@ const lendingDeployments: LendingDeployment[] = [
 ];
 
 export const ETHEREUM: ChainConfig = {
+  mellowVault: {
+    shares: ERC20_MUSDEP,
+    asset: ERC20_USDE,
+    assetDecimals: 18,
+    oracle: addr("0xe930048fc2bb6ee63ca94a49bb734b1c0496880c"),
+    redeemQueue: addr("0x0bc5afa21fc196a22e14f0dc76eee391761c1b3e"),
+    startBlock: 26_427_755,
+  },
   chainId: 1,
   blockchain: "Ethereum",
   startBlock: ETHEREUM_START_BLOCK,
@@ -1720,6 +1743,15 @@ export const ETHEREUM: ChainConfig = {
       isLiquid: true,
       isBluechip: false,
       startBlock: ERC20_SDAI_BLOCK,
+      decimals: 18,
+    }),
+    token({
+      address: ERC20_MUSDEP,
+      category: "Stable",
+      // Provisional: no verified full exit within the seven-day liquidity gate.
+      isLiquid: false,
+      isBluechip: false,
+      startBlock: ERC20_MUSDEP_BLOCK,
       decimals: 18,
     }),
     token({

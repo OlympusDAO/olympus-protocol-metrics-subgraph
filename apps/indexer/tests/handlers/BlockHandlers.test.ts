@@ -96,6 +96,7 @@ function buildMockContext(seed: {
 
   return {
     OhmIndexState: { get: async (id: string) => ohmIndexStates.get(id) },
+    MellowQueueState: { get: vi.fn(async () => undefined) },
     TokenBalance: { get: async (id: string) => tokenBalances.get(id) },
     Univ2PoolState: {
       get: async (id: string) =>
@@ -111,7 +112,7 @@ function buildMockContext(seed: {
     log: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
     effect: vi.fn(
       async (
-        _effectDef: unknown,
+        effectDef: { name: string },
         input: {
           chainId?: number;
           feedAddress?: string;
@@ -119,6 +120,15 @@ function buildMockContext(seed: {
           walletAddress?: string;
         },
       ) => {
+        if (effectDef.name === "readMellowPosition") {
+          return {
+            shares: "0",
+            priceD18: "0",
+            reportTimestamp: 0,
+            suspicious: false,
+            requests: [],
+          };
+        }
         if (input.feedAddress !== undefined && input.chainId !== undefined) {
           const stateId = `${input.chainId}-${input.feedAddress.toLowerCase()}`;
           const state = chainlinkStates.get(stateId) as { answer?: bigint } | undefined;
@@ -870,6 +880,12 @@ describe("pushTokenBalanceRecords per-chain validation", () => {
     });
     const records: SerializedTokenRecord[] = [];
     await pushTokenBalanceRecords(context, ETHEREUM, buildMockClient(1), records, TIMESTAMP, BLOCK);
+    expect(context.MellowQueueState.get).toHaveBeenCalledWith(
+      `1-${ETHEREUM.mellowVault?.redeemQueue}`,
+    );
+    expect(records.some((record) => record.tokenAddress === ETHEREUM.mellowVault?.shares)).toBe(
+      false,
+    );
     const daiRecords = records.filter(
       (r) => r.tokenAddress === DAI && r.sourceAddress === TREASURY_V2,
     );

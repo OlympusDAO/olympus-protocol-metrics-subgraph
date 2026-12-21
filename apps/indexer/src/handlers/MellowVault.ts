@@ -43,6 +43,7 @@ export function valueMellowPosition(
   position: MellowPosition,
   handledTimestamp: number,
   timestamp: number,
+  assetDecimals = 6,
 ) {
   let pendingShares = new BigNumber(0);
   let fixedAssets = new BigNumber(0);
@@ -72,14 +73,14 @@ export function valueMellowPosition(
     ) {
       throw new Error("Invalid Mellow oracle report; refusing incomplete treasury snapshot");
     }
-    // sharesRaw = assetsRaw * priceD18 / 1e18; shares 18dp, USDG 6dp.
-    rate = new BigNumber(10).pow(30).div(price);
+    // sharesRaw = assetsRaw * priceD18 / 1e18; shares 18dp, assets 6 or 18dp.
+    rate = new BigNumber(10).pow(36 - assetDecimals).div(price);
   }
   return {
     shares: shares.div(1e18),
     pendingShares: pendingShares.div(1e18),
-    fixedAssets: fixedAssets.div(1e6),
-    claimableAssets: claimableAssets.div(1e6),
+    fixedAssets: fixedAssets.div(new BigNumber(10).pow(assetDecimals)),
+    claimableAssets: claimableAssets.div(new BigNumber(10).pow(assetDecimals)),
     rate,
   };
 }
@@ -99,6 +100,7 @@ export async function pushMellowRecords(
 ): Promise<void> {
   const vault = config.mellowVault;
   if (!vault || blockNumber < BigInt(vault.startBlock)) return;
+  const musdep = vault.assetDecimals === 18;
   const state = await context.MellowQueueState.get(`${config.chainId}-${vault.redeemQueue}`);
   for (const wallet of config.protocolAddresses) {
     const position = await context.effect(readMellowPosition, {
@@ -110,12 +112,13 @@ export async function pushMellowRecords(
       position,
       Number(state?.handledTimestamp ?? 0n),
       Number(timestamp),
+      vault.assetDecimals,
     );
     if (values.shares.isZero() && values.pendingShares.isZero() && values.fixedAssets.isZero())
       continue;
     const assetPrice = (await getPrice(config, context, client, vault.asset, blockNumber, null))
       .price;
-    if (assetPrice.lte(0)) throw new Error("Missing USDG valuation");
+    if (assetPrice.lte(0)) throw new Error("Missing Mellow underlying valuation");
     for (const [name, address, rate, balance, isLiquid] of [
       [
         getContractName(config, vault.shares),
@@ -125,20 +128,26 @@ export async function pushMellowRecords(
         true,
       ],
       [
-        "rUSDG - Pending redemption",
+        musdep ? "MUSDep - Pending redemption" : "rUSDG - Pending redemption",
         vault.shares,
         values.rate.times(assetPrice),
         values.pendingShares,
         true,
       ],
       [
-        "USDG - Mellow redemption claim",
+        musdep ? "USDe - Mellow redemption claim" : "USDG - Mellow redemption claim",
         vault.asset,
         assetPrice,
         values.fixedAssets.minus(values.claimableAssets),
         true,
       ],
-      ["USDG - Mellow claimable redemption", vault.asset, assetPrice, values.claimableAssets, true],
+      [
+        musdep ? "USDe - Mellow claimable redemption" : "USDG - Mellow claimable redemption",
+        vault.asset,
+        assetPrice,
+        values.claimableAssets,
+        true,
+      ],
     ] as const) {
       if (balance.isZero()) continue;
       records.push({
@@ -154,7 +163,7 @@ export async function pushMellowRecords(
           blockNumber,
         ),
         // The temporary redemption cooling-off period does not remove liquid backing.
-        isLiquid,
+        isLiquid: musdep ? false : isLiquid,
       });
     }
   }
