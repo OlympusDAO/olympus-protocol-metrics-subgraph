@@ -460,7 +460,7 @@ const names: Record<string, string> = {
   [ERC20_SDAI]: "Savings DAI",
   [ERC20_ENA]: "Ethena",
   [ERC20_SENA]: "Staked ENA",
-  [ERC20_MUSDEP]: "Mellow USDe+ (MUSDep)",
+  [ERC20_MUSDEP]: "Mellow USDe+",
   [ERC20_SUSDE]: "Staked USDe",
   [ERC20_SUSDS]: "Savings USDS",
   [ERC20_GAUNTLET_SUSDS_VAULT]: "Gauntlet sUSDS Vault",
@@ -1566,7 +1566,6 @@ export const ETHEREUM: ChainConfig = {
   mellowVault: {
     shares: ERC20_MUSDEP,
     asset: ERC20_USDE,
-    assetDecimals: 18,
     oracle: addr("0xe930048fc2bb6ee63ca94a49bb734b1c0496880c"),
     redeemQueue: addr("0x0bc5afa21fc196a22e14f0dc76eee391761c1b3e"),
     startBlock: 26_427_755,

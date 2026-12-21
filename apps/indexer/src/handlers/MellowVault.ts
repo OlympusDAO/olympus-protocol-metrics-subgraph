@@ -3,7 +3,8 @@ import { type EvmOnBlockContext, indexer } from "envio";
 import type { PublicClient } from "viem";
 import { readMellowPosition } from "../effects/mellow";
 import { getPrice } from "../pricing";
-import { createTokenRecord, getContractName } from "../snapshot/records";
+import { addr, getTokenDecimals } from "../snapshot/math";
+import { createTokenRecord, getContractName, getTokenDefinition } from "../snapshot/records";
 import type { ChainConfig, SerializedTokenRecord } from "../snapshot/types";
 
 indexer.onEvent(
@@ -35,16 +36,19 @@ export type MellowPosition = {
  * Split a wallet position into mutually exclusive claims. pendingShares are
  * post-redemption-fee shares locked in requests not yet priced by ReportHandled;
  * they float with NAV and are no longer part of wallet shares. fixedAssets are
- * USDG amounts already priced by ReportHandled, even if not yet claimable. They
- * do not reprice with NAV. Claimed requests disappear and become idle USDG.
- * Inputs use raw 18dp shares / 6dp assets; outputs use whole units and USDG/share.
+ * asset amounts already priced by ReportHandled, even if not yet claimable. They
+ * do not reprice with NAV. Claimed requests disappear and become idle assets.
+ * Inputs use raw share / asset units at the given token decimals; outputs use
+ * whole units and assets per share.
  */
 export function valueMellowPosition(
   position: MellowPosition,
   handledTimestamp: number,
   timestamp: number,
-  assetDecimals = 6,
+  decimals: { shares: number; asset: number },
 ) {
+  const shareUnit = new BigNumber(10).pow(decimals.shares);
+  const assetUnit = new BigNumber(10).pow(decimals.asset);
   let pendingShares = new BigNumber(0);
   let fixedAssets = new BigNumber(0);
   let claimableAssets = new BigNumber(0);
@@ -73,22 +77,26 @@ export function valueMellowPosition(
     ) {
       throw new Error("Invalid Mellow oracle report; refusing incomplete treasury snapshot");
     }
-    // sharesRaw = assetsRaw * priceD18 / 1e18; shares 18dp, assets 6 or 18dp.
-    rate = new BigNumber(10).pow(36 - assetDecimals).div(price);
+    // sharesRaw = assetsRaw * priceD18 / 1e18, so whole assets per whole share
+    // = 1e18 * shareUnit / (priceD18 * assetUnit).
+    rate = new BigNumber(10).pow(18).times(shareUnit).div(price.times(assetUnit));
   }
   return {
-    shares: shares.div(1e18),
-    pendingShares: pendingShares.div(1e18),
-    fixedAssets: fixedAssets.div(new BigNumber(10).pow(assetDecimals)),
-    claimableAssets: claimableAssets.div(new BigNumber(10).pow(assetDecimals)),
+    shares: shares.div(shareUnit),
+    pendingShares: pendingShares.div(shareUnit),
+    fixedAssets: fixedAssets.div(assetUnit),
+    claimableAssets: claimableAssets.div(assetUnit),
     rate,
   };
 }
 
 /**
  * Emit mutually exclusive held-share and redemption-claim records at a pinned block.
- * Held shares and all redemption claims remain liquid during the temporary
- * redemption cooling-off period. Pre-start/zero emit no records.
+ * Decimals, labels and liquidity come from the chain's token definitions and
+ * name tables for the vault's share and asset tokens. Every record takes the
+ * share token's liquidity: a queued or claimable redemption is still a claim on
+ * the vault, so a temporary cooling-off period does not change it.
+ * Pre-start/zero emit no records.
  */
 export async function pushMellowRecords(
   context: EvmOnBlockContext,
@@ -100,7 +108,15 @@ export async function pushMellowRecords(
 ): Promise<void> {
   const vault = config.mellowVault;
   if (!vault || blockNumber < BigInt(vault.startBlock)) return;
-  const musdep = vault.assetDecimals === 18;
+  const sharesDefinition = getTokenDefinition(config, vault.shares);
+  if (!sharesDefinition || !getTokenDefinition(config, vault.asset))
+    throw new Error("Mellow vault share and asset tokens must be registered");
+  const decimals = {
+    shares: getTokenDecimals(config.tokens, vault.shares),
+    asset: getTokenDecimals(config.tokens, vault.asset),
+  };
+  const sharesLabel = getTokenLabel(config, vault.shares);
+  const assetLabel = getTokenLabel(config, vault.asset);
   const state = await context.MellowQueueState.get(`${config.chainId}-${vault.redeemQueue}`);
   for (const wallet of config.protocolAddresses) {
     const position = await context.effect(readMellowPosition, {
@@ -112,41 +128,37 @@ export async function pushMellowRecords(
       position,
       Number(state?.handledTimestamp ?? 0n),
       Number(timestamp),
-      vault.assetDecimals,
+      decimals,
     );
     if (values.shares.isZero() && values.pendingShares.isZero() && values.fixedAssets.isZero())
       continue;
     const assetPrice = (await getPrice(config, context, client, vault.asset, blockNumber, null))
       .price;
     if (assetPrice.lte(0)) throw new Error("Missing Mellow underlying valuation");
-    for (const [name, address, rate, balance, isLiquid] of [
+    for (const [name, address, rate, balance] of [
       [
         getContractName(config, vault.shares),
         vault.shares,
         values.rate.times(assetPrice),
         values.shares,
-        true,
       ],
       [
-        musdep ? "MUSDep - Pending redemption" : "rUSDG - Pending redemption",
+        `${sharesLabel} - Pending redemption`,
         vault.shares,
         values.rate.times(assetPrice),
         values.pendingShares,
-        true,
       ],
       [
-        musdep ? "USDe - Mellow redemption claim" : "USDG - Mellow redemption claim",
+        `${assetLabel} - Mellow redemption claim`,
         vault.asset,
         assetPrice,
         values.fixedAssets.minus(values.claimableAssets),
-        true,
       ],
       [
-        musdep ? "USDe - Mellow claimable redemption" : "USDG - Mellow claimable redemption",
+        `${assetLabel} - Mellow claimable redemption`,
         vault.asset,
         assetPrice,
         values.claimableAssets,
-        true,
       ],
     ] as const) {
       if (balance.isZero()) continue;
@@ -162,9 +174,17 @@ export async function pushMellowRecords(
           balance,
           blockNumber,
         ),
-        // The temporary redemption cooling-off period does not remove liquid backing.
-        isLiquid: musdep ? false : isLiquid,
+        // Asset-denominated claims follow the vault share, not the idle asset.
+        isLiquid: sharesDefinition.isLiquid,
       });
     }
   }
+}
+
+/** Short token label for derived record names: the abbreviation, else the name. */
+function getTokenLabel(config: ChainConfig, tokenAddress: string): string {
+  const lower = addr(tokenAddress);
+  const label = config.abbreviations[lower] ?? config.names[lower];
+  if (!label) throw new Error("Mellow vault token is missing a name");
+  return label;
 }

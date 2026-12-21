@@ -23,9 +23,9 @@ export const ROBINHOOD: ChainConfig = {
   names: {
     [TREASURY_MS]: "Treasury MS (Robinhood)",
     [ERC20_USDG]: "USDG",
-    [ERC20_RUSDG]: "Mellow USDG Yield Vault (rUSDG)",
+    [ERC20_RUSDG]: "Mellow USDG Yield Vault",
   },
-  abbreviations: {},
+  abbreviations: { [ERC20_RUSDG]: "rUSDG" },
   // USDG is the deposit asset; rUSDG is the non-ERC4626 receipt. Registration
   // is independent of config.yaml, which only selects ingested event sources.
   tokens: [

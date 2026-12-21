@@ -253,7 +253,6 @@ export type ChainConfig = {
   // Non-protocol wallets legacy counted as treasury OHM up to a block.
   treasuryOhmExtraWallets?: { address: string; lastActiveBlock: number }[];
   mellowVault?: {
-    assetDecimals?: 6 | 18;
     shares: string;
     oracle: string;
     redeemQueue: string;

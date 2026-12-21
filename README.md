@@ -221,6 +221,22 @@ pool, and reports their full value and their value excluding OHM. The latter
 keeps the protocol’s own OHM out of backing. The pool is not an OHM price
 source, and the reported position value does not measure executable trade depth.
 
+### Deployment
+
+These positions add three Ethereum addresses to `apps/indexer/config.yaml`: the
+Mellow redeem queue, MUSDep and the OHM/sUSDe pool. Envio exits nonzero at
+startup when configured addresses differ from stored state, and startup never
+resets storage. A normal Railway deploy onto existing indexed data therefore
+stops the indexer on every chain until the change is reverted or storage is
+rebuilt. The API keeps serving the last published manifest meanwhile.
+
+Deploy with the approved [manual indexer reset](.railway/README.md#manual-indexer-reset)
+and a full rebuild, then set a fresh publisher `INDEXER_DEPLOYMENT_ID` so the
+whole history is republished. The rebuild replays the queue's `ReportHandled`
+events from block 26,427,755 and the pool's `Initialize` at block 26,545,939,
+so both positions appear from their start blocks. It also applies MUSDep's
+provisional illiquid classification to every snapshot that holds it.
+
 ## Robinhood Mellow USDG vault
 
 See [accounting and deployment evidence](docs/robinhood-mellow-integration.md).

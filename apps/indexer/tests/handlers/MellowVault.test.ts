@@ -11,6 +11,7 @@ import {
   pushMellowRecords,
   valueMellowPosition,
 } from "../../src/handlers/MellowVault";
+import { ETHEREUM } from "../../src/snapshot/chains/ethereum";
 import { ROBINHOOD, ROBINHOOD_START_BLOCK } from "../../src/snapshot/chains/robinhood";
 import { aggregateAcrossChains, computePerChainAggregate } from "../../src/snapshot/global";
 import type { SerializedTokenRecord, SerializedTokenSupply } from "../../src/snapshot/types";
@@ -18,6 +19,8 @@ import type { SerializedTokenRecord, SerializedTokenSupply } from "../../src/sna
 // Historical live oracle anchor: Robinhood block 65041639. Balance scenarios
 // below are synthetic lifecycle fixtures, not claims that Olympus held shares.
 const NOW = 1789615368;
+// rUSDG shares / USDG assets, as registered in the Robinhood token definitions.
+const USDG_VAULT = { shares: 18, asset: 6 };
 const position = (overrides: Partial<MellowPosition> = {}): MellowPosition => ({
   shares: "1000000000000000000",
   priceD18: "988781355978366146250746960814",
@@ -29,7 +32,7 @@ const position = (overrides: Partial<MellowPosition> = {}): MellowPosition => ({
 
 describe("Mellow net claim valuation", () => {
   test("inverts the real report with 18/6 decimals", () => {
-    const v = valueMellowPosition(position(), 0, NOW);
+    const v = valueMellowPosition(position(), 0, NOW, USDG_VAULT);
     expect(v.rate.toNumber()).toBeCloseTo(1.011345929971074, 12);
     expect(v.shares.toString()).toBe("1");
   });
@@ -38,6 +41,7 @@ describe("Mellow net claim valuation", () => {
       position({ shares: "0", priceD18: "0", reportTimestamp: 0 }),
       0,
       NOW,
+      USDG_VAULT,
     );
     expect(v.shares.plus(v.pendingShares).plus(v.fixedAssets).toString()).toBe("0");
   });
@@ -47,11 +51,11 @@ describe("Mellow net claim valuation", () => {
     { reportTimestamp: NOW + 1 },
     { reportTimestamp: 0 },
   ])("rejects unusable NAV instead of silently publishing zero: %o", (override) => {
-    expect(() => valueMellowPosition(position(override), 0, NOW)).toThrow(/oracle/);
+    expect(() => valueMellowPosition(position(override), 0, NOW, USDG_VAULT)).toThrow(/oracle/);
   });
   test("accepts a stale historical report rather than halting replay", () => {
     expect(() =>
-      valueMellowPosition(position({ reportTimestamp: NOW - 89_045 }), 0, NOW),
+      valueMellowPosition(position({ reportTimestamp: NOW - 89_045 }), 0, NOW, USDG_VAULT),
     ).not.toThrow();
   });
   test("locked redemption shares use NAV, with the post-fee share amount exactly once", () => {
@@ -64,6 +68,7 @@ describe("Mellow net claim valuation", () => {
       }),
       100,
       NOW,
+      USDG_VAULT,
     );
     expect(v.shares.toString()).toBe("0");
     expect(v.pendingShares.toString()).toBe("0.99");
@@ -80,6 +85,7 @@ describe("Mellow net claim valuation", () => {
       }),
       100,
       NOW,
+      USDG_VAULT,
     );
     expect(v.pendingShares.toString()).toBe("0");
     expect(v.fixedAssets.toString()).toBe("1.005");
@@ -92,6 +98,7 @@ describe("Mellow net claim valuation", () => {
       }),
       100,
       NOW,
+      USDG_VAULT,
     );
     expect(v.pendingShares.plus(v.fixedAssets).toString()).toBe("0");
   });
@@ -101,6 +108,7 @@ describe("Mellow net claim valuation", () => {
         position({ requests: [{ timestamp: 100, shares: "1", assets: "1", isClaimable: true }] }),
         0,
         NOW,
+        USDG_VAULT,
       ),
     ).toThrow(/history/);
   });
@@ -144,20 +152,24 @@ describe("Robinhood snapshot integration", () => {
   });
   test("registered rUSDG routes to its adapter and reaches global totals once", async () => {
     const records: SerializedTokenRecord[] = [];
-    const ctx = context(position());
-    const sharesOnly = {
-      ...ROBINHOOD,
-      tokens: ROBINHOOD.tokens.filter((t) => t.address === ROBINHOOD.mellowVault?.shares),
+    // USDG stays registered (the adapter reads its decimals) but the wallet holds none.
+    const ctx = {
+      effect: vi.fn(async (effect: { name: string }) =>
+        effect.name === "readErc20BalanceOf" ? "0" : position(),
+      ),
+      MellowQueueState: { get: vi.fn(async () => undefined) },
     };
     await pushTokenBalanceRecords(
       ctx as unknown as EvmOnBlockContext,
-      sharesOnly,
+      ROBINHOOD,
       client,
       records,
       BigInt(NOW),
       block,
     );
-    expect(ctx.effect).toHaveBeenCalledTimes(1);
+    expect(
+      ctx.effect.mock.calls.filter(([effect]) => effect.name === "readMellowPosition"),
+    ).toHaveLength(1);
     expect(records).toHaveLength(1);
     const chain = computePerChainAggregate(
       4663,
@@ -288,14 +300,9 @@ describe("Robinhood snapshot integration", () => {
     "NAV age %s preserves liquid classification without halting replay",
     async (reportTimestamp) => {
       const records: SerializedTokenRecord[] = [];
-      // Row classification stays liquid even if token metadata disagrees.
-      const config = {
-        ...ROBINHOOD,
-        tokens: ROBINHOOD.tokens.map((token) => ({ ...token, isLiquid: false })),
-      };
       await pushMellowRecords(
         context(position({ reportTimestamp })) as unknown as EvmOnBlockContext,
-        config,
+        ROBINHOOD,
         client,
         records,
         BigInt(NOW),
@@ -414,10 +421,101 @@ test("MUSDep values 18-decimal USDe claims separately from live shares", () => {
     },
     NOW,
     NOW,
-    18,
+    { shares: 18, asset: 18 },
   );
   expect(values.rate.toFixed()).toBe("1.25");
   expect(values.fixedAssets.toFixed()).toBe("2.5");
   expect(values.claimableAssets.toFixed()).toBe("2.5");
   expect(values.pendingShares.toFixed()).toBe("0");
+});
+
+describe("Ethereum MUSDep snapshot records", () => {
+  const vault = (() => {
+    if (!ETHEREUM.mellowVault) throw new Error("Ethereum Mellow vault is not configured");
+    return ETHEREUM.mellowVault;
+  })();
+  const wallet = "0x245cc372c84b3645bf0ffe6538620b04a217988b";
+  // Nominal USDe price isolates labels, units and liquidity from pool pricing.
+  const config = {
+    ...ETHEREUM,
+    protocolAddresses: [wallet],
+    liquidityHandlers: [{ kind: "stable" as const, id: "usde-nominal-usd", tokens: [vault.asset] }],
+  };
+  const lifecycle = position({
+    priceD18: "800000000000000000",
+    reportTimestamp: NOW,
+    requests: [
+      { timestamp: 200, shares: "500000000000000000", assets: "0", isClaimable: false },
+      { timestamp: 100, shares: "1", assets: "2000000000000000000", isClaimable: false },
+      { timestamp: 100, shares: "1", assets: "3000000000000000000", isClaimable: true },
+    ],
+  });
+  async function read(tokens = config.tokens) {
+    const records: SerializedTokenRecord[] = [];
+    await pushMellowRecords(
+      {
+        effect: vi.fn(async () => lifecycle),
+        MellowQueueState: { get: vi.fn(async () => ({ handledTimestamp: 100n })) },
+      } as unknown as EvmOnBlockContext,
+      { ...config, tokens },
+      {} as PublicClient,
+      records,
+      BigInt(NOW),
+      BigInt(vault.startBlock),
+    );
+    return records;
+  }
+
+  test("labels, units and liquidity come from the token definitions", async () => {
+    const records = await read();
+    expect(records.map((r) => [r.token, r.tokenAddress, r.balance, r.rate, r.isLiquid])).toEqual([
+      ["Mellow USDe+ (MUSDep)", vault.shares, "1", "1.25", false],
+      ["MUSDep - Pending redemption", vault.shares, "0.5", "1.25", false],
+      ["USDe - Mellow redemption claim", vault.asset, "2", "1", false],
+      ["USDe - Mellow claimable redemption", vault.asset, "3", "1", false],
+    ]);
+    const aggregate = computePerChainAggregate(
+      1,
+      "Ethereum",
+      "2026-09-17",
+      BigInt(vault.startBlock),
+      BigInt(NOW),
+      records,
+      [],
+    );
+    expect(aggregate.treasuryMarketValue.toString()).toBe("6.875");
+    expect(aggregate.treasuryLiquidBacking.toString()).toBe("0");
+  });
+
+  test("liquidity follows the share token definition, not the asset or its decimals", async () => {
+    const records = await read(
+      config.tokens.map((token) =>
+        token.address === vault.shares ? { ...token, isLiquid: true } : token,
+      ),
+    );
+    expect(records).toHaveLength(4);
+    expect(records.every((record) => record.isLiquid)).toBe(true);
+  });
+
+  test("an unregistered vault token fails closed instead of assuming 18 decimals", async () => {
+    await expect(
+      read(config.tokens.filter((token) => token.address !== vault.asset)),
+    ).rejects.toThrow(/registered/);
+  });
+});
+
+test("Robinhood share label is unchanged by the abbreviation split", async () => {
+  const records: SerializedTokenRecord[] = [];
+  await pushMellowRecords(
+    {
+      effect: vi.fn(async () => position()),
+      MellowQueueState: { get: vi.fn(async () => undefined) },
+    } as unknown as EvmOnBlockContext,
+    ROBINHOOD,
+    {} as PublicClient,
+    records,
+    BigInt(NOW),
+    BigInt(ROBINHOOD_START_BLOCK),
+  );
+  expect(records.map((record) => record.token)).toEqual(["Mellow USDG Yield Vault (rUSDG)"]);
 });
