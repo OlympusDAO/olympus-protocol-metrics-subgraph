@@ -87,3 +87,80 @@ describe("fee-aware UniV3 POL", () => {
     expect(ETHEREUM.liquidityHandlers.some((handler) => handler.id === pool1)).toBe(false);
   });
 });
+
+describe("Ethereum OHM/sUSDe Treasury POL", () => {
+  const pool = "0xb7b56800403618db5a7182abf5caca434f61b99f";
+  const wallet = "0x245cc372c84b3645bf0ffe6538620b04a217988b";
+  // Initialize and Mint, NFT 1414398, tx 0xa5c5789dabc75df3752d32b958e64b8f0b26c5d841a6b7404ce11b26d784fe91.
+  const initial = 8684944732655275222395949259970834n;
+  const mint = {
+    ...position(3000),
+    token1: "0x9d39a5de30e57443bff2a8307a4256c8797a3497",
+    tickLower: 229740,
+    tickUpper: 232020,
+    liquidity: "16855440694951899050",
+  };
+
+  async function read(positions: (typeof mint)[], sqrtPriceX96 = initial, block = 26_545_939n) {
+    const records: SerializedTokenRecord[] = [];
+    const supplies: SerializedTokenSupply[] = [];
+    const get = vi.fn(async (id: string) => (id === "1-" + pool ? { sqrtPriceX96 } : undefined));
+    await pushUniv3NftPol(
+      {
+        effect: async () => ({ positions }),
+        Univ3PoolState: { get },
+      } as unknown as EvmOnBlockContext,
+      { ...ETHEREUM, protocolAddresses: [wallet] },
+      {} as PublicClient,
+      records,
+      supplies,
+      1_796_256_695n,
+      block,
+    );
+    return { records, supplies };
+  }
+
+  test("registers the DAO position without changing price discovery", async () => {
+    expect(ETHEREUM.protocolAddresses).toContain(wallet);
+    expect(ETHEREUM.liquidityHandlers.some((h) => h.id === pool)).toBe(false);
+    expect(ETHEREUM.ownedLiquidityHandlers.find((h) => h.id === pool)).toMatchObject({
+      fee: 3000,
+      startBlock: 26545939,
+    });
+    const { records, supplies } = await read([mint]);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      tokenAddress: pool,
+      token: "UniswapV3 OHM-sUSDe",
+      sourceAddress: wallet,
+    });
+    // Unit-price mock isolates share amounts and decimal normalization.
+    expect(Number(records[0].valueExcludingOhm)).toBeCloseTo(198199.8, 4);
+    expect(Number(records[0].multiplier)).toBe(1);
+    expect(supplies).toHaveLength(0);
+  });
+
+  test("omits absent, withdrawn and other-fee positions", async () => {
+    expect(await read([], initial, 26545938n)).toEqual({ records: [], supplies: [] });
+    expect(
+      await read([
+        { ...mint, liquidity: "0" },
+        { ...mint, fee: 500 },
+      ]),
+    ).toEqual({ records: [], supplies: [] });
+  });
+
+  test("aggregates in-range NFTs once and excludes OHM from backing", async () => {
+    const mid = 8200000000000000000000000000000000n;
+    const single = await read([mint], mid);
+    const { records, supplies } = await read([mint, mint], mid);
+    expect(records).toHaveLength(1);
+    expect(supplies).toHaveLength(1);
+    expect(Number(records[0].valueExcludingOhm)).toBeGreaterThan(0);
+    expect(Number(records[0].valueExcludingOhm)).toBeLessThan(Number(records[0].value));
+    expect(Number(records[0].valueExcludingOhm)).toBeCloseTo(
+      2 * Number(single.records[0].valueExcludingOhm),
+      5,
+    );
+  });
+});
