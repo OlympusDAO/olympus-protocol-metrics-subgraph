@@ -692,6 +692,7 @@ test("the release admits only the healthy deployment from the exact cache source
     unavailable = false,
     activeUnavailable = false,
     skippedReason,
+    pendingHistory,
     history = [
       ["uploaded-cache", "SKIPPED"],
       ["queued-cache", "REMOVED"],
@@ -770,7 +771,9 @@ test("the release admits only the healthy deployment from the exact cache source
               return { status: 1 };
             }
             if (args[1].includes("deployments(first:")) {
-              const edges = history.map(([id, status]) => ({ node: { id, status } }));
+              const attempts = pendingHistory ?? history;
+              pendingHistory = undefined;
+              const edges = attempts.map(([id, status]) => ({ node: { id, status } }));
               return { status: 0, stdout: JSON.stringify({ data: { deployments: { edges } } }) };
             }
             const deploymentQuery = args[1].includes("deployment(id:");
@@ -815,6 +818,16 @@ test("the release admits only the healthy deployment from the exact cache source
   assert.deepEqual(await deploy({ ...unchanged, activeUnavailable: true }), [
     ["deployment-id", "old-cache"],
   ]);
+  assert.deepEqual(
+    await deploy({
+      ...unchanged,
+      pendingHistory: [
+        ["new-cache", "BUILDING"],
+        ["old-cache", "SUCCESS"],
+      ],
+    }),
+    [["deployment-id", "old-cache"]],
+  );
   for (const skippedReason of [undefined, "CI check suite failed"])
     await assert.rejects(
       deploy({ status: "SKIPPED", skippedReason }),

@@ -197,7 +197,7 @@ function cacheDeploymentActive(deploymentId) {
 }
 
 // Railway skips an upload whose watched files match the deployed source. Resolve the
-// deployment that is still serving, and refuse when a newer attempt did not succeed.
+// newest real attempt; the caller waits while it is in progress and refuses a failed one.
 function currentCacheDeployment(serviceId) {
   const { deployments } = railwayApi(
     `query($env: String!, $service: String!) {
@@ -207,10 +207,9 @@ function currentCacheDeployment(serviceId) {
     }`,
     { env: process.env.RAILWAY_ENVIRONMENT_ID, service: serviceId },
   );
-  const latest = deployments?.edges
+  return deployments?.edges
     ?.map(({ node }) => node)
     .find(({ status }) => !["SKIPPED", "REMOVED"].includes(status));
-  return latest?.status === "SUCCESS" ? latest.id : undefined;
 }
 
 module.exports = {
@@ -436,11 +435,12 @@ module.exports = {
         deployment.status === "SKIPPED" &&
         deployment.meta?.skippedReason === "No changes to watched files"
       ) {
-        let currentId;
+        let current;
         let active;
         try {
-          currentId = currentCacheDeployment(cache.serviceId);
-          active = currentId ? cacheDeploymentActive(currentId) : false;
+          current = currentCacheDeployment(cache.serviceId);
+          if (current?.status === "SUCCESS") active = cacheDeploymentActive(current.id);
+          else if (!current || ["FAILED", "CRASHED"].includes(current.status)) active = false;
         } catch (error) {
           if (!(error instanceof RailwayApiError)) throw error;
         }
@@ -449,7 +449,7 @@ module.exports = {
             "Railway skipped the unchanged cache, but no active cache deployment could be verified.",
           );
         if (active) {
-          core.setOutput("deployment-id", currentId);
+          core.setOutput("deployment-id", current.id);
           core.info(
             "Cache source is unchanged; keeping the active, previously verified deployment.",
           );
