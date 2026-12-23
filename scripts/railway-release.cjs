@@ -196,6 +196,22 @@ function cacheDeploymentActive(deploymentId) {
   }
 }
 
+// Railway skips an upload whose watched files match the deployed source. Resolve the
+// newest real attempt; the caller waits while it is in progress and refuses a failed one.
+function currentCacheDeployment(serviceId) {
+  const { deployments } = railwayApi(
+    `query($env: String!, $service: String!) {
+      deployments(first: 50, input: { environmentId: $env, serviceId: $service }) {
+        edges { node { id status } }
+      }
+    }`,
+    { env: process.env.RAILWAY_ENVIRONMENT_ID, service: serviceId },
+  );
+  return deployments?.edges
+    ?.map(({ node }) => node)
+    .find(({ status }) => !["SKIPPED", "REMOVED"].includes(status));
+}
+
 module.exports = {
   async waitForExternalChecks({ github, context, core }) {
     const { data: currentRun } = await github.rest.actions.getWorkflowRun({
@@ -399,7 +415,7 @@ module.exports = {
       let deployment;
       try {
         ({ deployment } = railwayApi(
-          `query($id: String!) { deployment(id: $id) { id status serviceId environmentId } }`,
+          `query($id: String!) { deployment(id: $id) { id status serviceId environmentId meta } }`,
           { id: deploymentId },
         ));
       } catch {
@@ -415,6 +431,33 @@ module.exports = {
         deployment.environmentId !== process.env.RAILWAY_ENVIRONMENT_ID
       )
         throw new Error("Cannot verify the merged cache deployment identity.");
+      if (
+        deployment.status === "SKIPPED" &&
+        deployment.meta?.skippedReason === "No changes to watched files"
+      ) {
+        let current;
+        let active;
+        try {
+          current = currentCacheDeployment(cache.serviceId);
+          if (current?.status === "SUCCESS") active = cacheDeploymentActive(current.id);
+          else if (!current || ["FAILED", "CRASHED"].includes(current.status)) active = false;
+        } catch (error) {
+          if (!(error instanceof RailwayApiError)) throw error;
+        }
+        if (active === false)
+          throw new Error(
+            "Railway skipped the unchanged cache, but no active cache deployment could be verified.",
+          );
+        if (active) {
+          core.setOutput("deployment-id", current.id);
+          core.info(
+            "Cache source is unchanged; keeping the active, previously verified deployment.",
+          );
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        continue;
+      }
       if (
         ["FAILED", "CRASHED", "REMOVED", "SKIPPED", "CANCELED", "CANCELLED"].includes(
           deployment.status,
