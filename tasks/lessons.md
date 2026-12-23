@@ -179,3 +179,13 @@ If those match but disagree with the actual on-chain `balanceOf`, the token is n
 **What caught us:** `ChainSupplyCategory` rows are keyed by `date/chain/category` and each snapshot only upserts the categories it emits, so a category written earlier the same UTC day outlived later snapshots (an L2's Total Supply after its mid-day CCIP cutover on 2026-10-22). The first fix deleted the missing rows, which was the only delete in the codebase. Review settled on the simplest consistent shape: the cutover emits a zero Total Supply row, so the normal upsert overwrites the day's row with zero.
 
 **Where to apply:** any date-keyed rollup entity written per snapshot. "Last snapshot of the day wins" only holds for rows the last snapshot actually writes, so when a source stops contributing, emit it at zero at the source rather than skipping it or cleaning up downstream.
+
+---
+
+## 2026-12-23 — Another chain's "latest" state is not its state on the date being replayed
+
+**The trap:** chains replay independently, so a mutable `XxxState` row owned by Ethereum can be months ahead of the date another chain is processing. In normal running every chain is on the same day and the read looks correct. It only goes wrong in a full rebuild.
+
+**Concrete confirmation:** the 2026-12-22 rebuild stamped a later sOHM index on 482 days of `GlobalMetricSnapshot` (2022-06-13 to 2023-10-12, up to 43% too high). `gOhmPrice` and the per-gOHM fields inherited it.
+
+**Rule:** for a date-keyed row, only the chain that owns the state writes it. Other chains preserve the stored value. After a rebuild, compare historical rows with the previous database before publishing.

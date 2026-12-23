@@ -2,6 +2,10 @@
 
 All notable changes to this package will be documented in this file. Dates are displayed in UTC.
 
+## [v0.4.2]
+
+- Only Ethereum sets a day's `ohmIndex` in `GlobalMetricSnapshot`; other chains keep the stored value. During a rebuild, chains replaying behind Ethereum overwrote past days with a later index, which also skewed `gOhmPrice` and the per-gOHM backing fields.
+
 ## [v0.4.1]
 
 - Track Ethereum MUSDep vault shares and OHM-sUSDe V3 treasury positions.

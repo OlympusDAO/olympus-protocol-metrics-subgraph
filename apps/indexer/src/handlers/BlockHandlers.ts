@@ -383,20 +383,23 @@ export async function updateGlobalMetricSnapshot(
   const existing = await context.GlobalMetricSnapshot.get(snapshotId);
   const isCanonicalChain = config.chainId === CHAIN_IDS.ETHEREUM;
 
-  // ohmIndex is the only canonical field that can be read cross-chain —
-  // OhmIndexState lives in the shared Hasura schema, keyed by Ethereum's
-  // chainId. Reading it from any chain's snapshot gives the latest sOHM-V3
-  // rebase, so we always populate it (independent of write ordering).
+  // ohmIndex: OhmIndexState holds Ethereum's *latest* rebase, which is only
+  // the right index for `date` on Ethereum itself. Chains replay at different
+  // speeds, so during a rebuild a slower chain would stamp a past date with a
+  // later index. Other chains keep the value Ethereum wrote for the day.
   let ohmIndex = new BigNumberCtor("0");
-  const ethereumConfig = CHAIN_CONFIGS[CHAIN_IDS.ETHEREUM];
-  const canonicalSOhm = ethereumConfig?.migrationOffset?.sOhmAddress;
-  if (canonicalSOhm) {
-    const indexState = await context.OhmIndexState.get(`1-${addr(canonicalSOhm)}`);
+  if (isCanonicalChain) {
+    const canonicalSOhm = config.migrationOffset?.sOhmAddress;
+    const indexState = canonicalSOhm
+      ? await context.OhmIndexState.get(`${config.chainId}-${addr(canonicalSOhm)}`)
+      : undefined;
     if (indexState && indexState.index > 0n) {
       ohmIndex = new BigNumberCtor(indexState.index.toString()).div(
         new BigNumberCtor("1000000000"),
       );
     }
+  } else if (existing) {
+    ohmIndex = new BigNumberCtor(existing.ohmIndex.toString());
   }
 
   // ohmPrice / sOhmCirculatingSupply: only Ethereum currently has a complete
