@@ -675,7 +675,9 @@ describe("pushTokenBalanceRecords per-chain validation", () => {
     };
 
     const context = {
-      OhmIndexState: { get: async () => undefined },
+      // Ethereum has replayed past this date, so its latest index is newer than
+      // the one it recorded for the day.
+      OhmIndexState: { get: async () => ({ index: 280_000_000_000n }) },
       GlobalMetricSnapshot: {
         get: async (id: string) => (id === date ? existingSnapshot : undefined),
         set: (entity: { id: string }) => {
@@ -765,6 +767,7 @@ describe("pushTokenBalanceRecords per-chain validation", () => {
       sOhmCirculatingSupply: { toString(): string };
       sOhmTotalValueLocked: { toString(): string };
       ohmApy: { toString(): string };
+      treasuryLiquidBackingPerGOhmBacked: { toString(): string };
       treasuryMarketValue: { toString(): string };
     };
     expect(written).toBeDefined();
@@ -772,12 +775,10 @@ describe("pushTokenBalanceRecords per-chain validation", () => {
     expect(written.ohmPrice.toString()).toBe("19.5");
     expect(written.sOhmCirculatingSupply.toString()).toBe("100000");
     expect(written.ohmApy.toString()).toBe("0");
-    // ohmIndex would also be preserved here (test mock returns undefined for
-    // OhmIndexState; the preserve-from-existing path takes over for the
-    // derived gOhmPrice/marketCap). Note: ohmIndex itself comes from the
-    // cross-chain OhmIndexState read which is mocked-undefined in this
-    // test, so it falls to 0 — derived values reflect that.
-    // gOhmPrice = ohmPrice (preserved) × ohmIndex (cross-chain, here 0) = 0
+    // The day's index wins over Ethereum's latest one.
+    expect(written.ohmIndex.toString()).toBe("270");
+    expect(written.gOhmPrice.toString()).toBe("5265"); // 19.5 × 270
+    expect(written.treasuryLiquidBackingPerGOhmBacked.toString()).toMatch(/^504\.0054/); // 28_000_300 × 270 / 15_000_000
     // marketCap = ohmPrice (preserved) × aggregate.ohmCirculatingSupply
     // Aggregate sums Ethereum row (15M) + Polygon row (0 — no supplies passed).
     expect(written.marketCap.toString()).toBe("292500000"); // 19.5 × 15_000_000
@@ -797,7 +798,7 @@ describe("pushTokenBalanceRecords per-chain validation", () => {
     const writtenChainValues: Record<string, unknown> = {};
 
     const context = {
-      OhmIndexState: { get: async () => undefined },
+      OhmIndexState: { get: async () => ({ index: 280_000_000_000n }) },
       GlobalMetricSnapshot: {
         get: async () => undefined, // nothing exists yet
         set: (entity: { id: string }) => {
