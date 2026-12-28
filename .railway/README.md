@@ -572,7 +572,9 @@ the preview rehearsal are complete. CI must follow this order.
 3. Upload the merged source to `rpc-cache`. Wait for that deployment to become
    active. Railway probes `/release-health` before it activates the deployment.
    The check verifies the cache database and reads historical state through
-   every eRPC route. It bypasses cached results.
+   every eRPC route. It bypasses cached results. When Railway skips the upload
+   because no watched files changed, CI keeps the active cache deployment. Any
+   other skip stops the release.
 4. Plan the `applications` partial. Verify that the checked cache deployment is
    still active immediately before applying. This switches the indexer to eRPC.
    Verify that a fresh application plan is empty.

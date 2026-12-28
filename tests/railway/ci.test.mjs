@@ -691,6 +691,13 @@ test("the release admits only the healthy deployment from the exact cache source
     environmentId = "fixture-env",
     unavailable = false,
     activeUnavailable = false,
+    skippedReason,
+    pendingHistory,
+    history = [
+      ["uploaded-cache", "SKIPPED"],
+      ["queued-cache", "REMOVED"],
+      ["old-cache", "SUCCESS"],
+    ],
   } = {}) {
     const calls = [];
     let polled = false;
@@ -715,7 +722,8 @@ test("the release admits only the healthy deployment from the exact cache source
       core: {
         info() {},
         setOutput(key, value) {
-          assert(activeSnapshotReturned, "deployment must be active before publishing its ID");
+          if (status !== "SKIPPED")
+            assert(activeSnapshotReturned, "deployment must be active before publishing its ID");
           calls.push([key, value]);
         },
       },
@@ -762,8 +770,14 @@ test("the release admits only the healthy deployment from the exact cache source
               activeUnavailable = false;
               return { status: 1 };
             }
+            if (args[1].includes("deployments(first:")) {
+              const attempts = pendingHistory ?? history;
+              pendingHistory = undefined;
+              const edges = attempts.map(([id, status]) => ({ node: { id, status } }));
+              return { status: 0, stdout: JSON.stringify({ data: { deployments: { edges } } }) };
+            }
             const deploymentQuery = args[1].includes("deployment(id:");
-            const deploymentActive = polled && inactiveSnapshotReturned;
+            const deploymentActive = polled && inactiveSnapshotReturned && status !== "SKIPPED";
             const data = deploymentQuery
               ? {
                   deployment: {
@@ -771,6 +785,7 @@ test("the release admits only the healthy deployment from the exact cache source
                     status,
                     environmentId,
                     serviceId: "fixture-cache",
+                    meta: { skippedReason },
                   },
                 }
               : cacheSnapshot(
@@ -798,6 +813,35 @@ test("the release admits only the healthy deployment from the exact cache source
   await assert.rejects(deploy({ healthcheckPath: "/healthcheck" }), /did not configure/);
   await assert.rejects(deploy({ status: "FAILED" }), /application changes were withheld/);
   await assert.rejects(deploy({ environmentId: "wrong-env" }), /deployment identity/);
+  const unchanged = { status: "SKIPPED", skippedReason: "No changes to watched files" };
+  assert.deepEqual(await deploy(unchanged), [["deployment-id", "old-cache"]]);
+  assert.deepEqual(await deploy({ ...unchanged, activeUnavailable: true }), [
+    ["deployment-id", "old-cache"],
+  ]);
+  assert.deepEqual(
+    await deploy({
+      ...unchanged,
+      pendingHistory: [
+        ["new-cache", "BUILDING"],
+        ["old-cache", "SUCCESS"],
+      ],
+    }),
+    [["deployment-id", "old-cache"]],
+  );
+  for (const skippedReason of [undefined, "CI check suite failed"])
+    await assert.rejects(
+      deploy({ status: "SKIPPED", skippedReason }),
+      /application changes were withheld/,
+    );
+  for (const history of [
+    [],
+    [
+      ["failed-cache", "FAILED"],
+      ["old-cache", "SUCCESS"],
+    ],
+    [["inactive-cache", "SUCCESS"]],
+  ])
+    await assert.rejects(deploy({ ...unchanged, history }), /no active cache deployment/);
 });
 
 test("base apply stops before planning while an earlier owner controls its resources", async () => {
